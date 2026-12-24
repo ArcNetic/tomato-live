@@ -9,8 +9,14 @@ const bool = z
 const schema = z.object({
   NODE_ENV: z.string().default('development'),
   PORT: z.coerce.number().int().default(3000),
-  DATABASE_URL: z.string().min(1, 'DATABASE_URL is required'),
-  REDIS_URL: z.string().min(1, 'REDIS_URL is required'),
+  DATABASE_URL: z
+    .string()
+    .trim()
+    .regex(/^postgres(ql)?:\/\/\S+$/, 'DATABASE_URL must be a single postgresql://... connection string'),
+  REDIS_URL: z
+    .string()
+    .trim()
+    .regex(/^rediss?:\/\/\S+$/, 'REDIS_URL must be a single redis:// or rediss://... URL (not a redis-cli command)'),
   JWT_SECRET: z.string().min(16, 'JWT_SECRET must be at least 16 chars'),
   WEBHOOK_SECRET: z.string().min(1).default('whsec_aiopen_r2_test'),
   WEBHOOK_TOLERANCE_SEC: z.coerce.number().int().positive().default(300),
