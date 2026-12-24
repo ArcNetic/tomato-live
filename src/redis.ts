@@ -9,6 +9,20 @@ export const redis = new Redis(config.REDIS_URL, {
   lazyConnect: false,
 });
 
+// Without a listener ioredis prints "Unhandled error event" on every retry.
+// Log once per distinct message instead of flooding the logs.
+let lastRedisError = '';
+redis.on('error', (err) => {
+  if (err.message !== lastRedisError) {
+    lastRedisError = err.message;
+    console.error(`[redis] ${err.message}`);
+  }
+});
+redis.on('ready', () => {
+  if (lastRedisError) console.log('[redis] reconnected');
+  lastRedisError = '';
+});
+
 // Key names live in one place so they are easy to find and explain.
 export const keys = {
   riderGeo: 'riders:geo', // GEO set: rider_id -> position

@@ -81,5 +81,8 @@ async function seedRiderPositions(riders: (Point & { id: string })[]) {
   const pipe = redis.pipeline();
   pipe.geoadd(keys.riderGeo, ...riders.flatMap((r) => [r.lng, r.lat, r.id]));
   pipe.zadd(keys.riderLastSeen, ...riders.flatMap((r) => [now, r.id]));
-  await pipe.exec();
+  // exec() resolves even when commands fail; each result is [error, value].
+  const results = (await pipe.exec()) ?? [];
+  const failed = results.find(([err]) => err);
+  if (failed) throw failed[0];
 }
