@@ -37,7 +37,7 @@ export const authPlugin = fp(async (app) => {
   });
 });
 
-/** preHandler: require a valid JWT. Sets req.user. */
+/** onRequest: require a valid JWT. Sets req.user. */
 export async function authenticate(req: FastifyRequest, _reply: FastifyReply) {
   try {
     await req.jwtVerify();
@@ -47,7 +47,7 @@ export async function authenticate(req: FastifyRequest, _reply: FastifyReply) {
   if (!req.user?.sub || !ROLES.includes(req.user.role)) throw unauthorized('Invalid token payload');
 }
 
-/** preHandler: require a valid JWT with one of the given roles. */
+/** onRequest: require a valid JWT with one of the given roles. */
 export function requireRole(...roles: Role[]) {
   return async (req: FastifyRequest, reply: FastifyReply) => {
     await authenticate(req, reply);

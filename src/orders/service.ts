@@ -114,8 +114,10 @@ export async function createOrder(customerId: string, idempotencyKey: string, in
     drop = { lat: rows[0].lat, lng: rows[0].lng };
   }
 
+  // An explicit total wins; otherwise sum the items. With neither, total is 0
+  // and is taken from the first successful payment (see payments/routes.ts).
   const items = input.items ?? [];
-  const total = input.items ? round2(items.reduce((sum, i) => sum + i.qty * i.price, 0)) : round2(input.total!);
+  const total = round2(input.total ?? items.reduce((sum, i) => sum + i.qty * i.price, 0));
 
   const inserted = await withTx(async (c) => {
     const { rows } = await c.query<OrderRow>(

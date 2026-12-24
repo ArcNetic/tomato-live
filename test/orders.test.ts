@@ -54,7 +54,7 @@ describe('auth and error format', () => {
     expect(res.json().error.code).toBe('VALIDATION_ERROR');
   });
 
-  it('requires the Idempotency-Key header', async () => {
+  it('creates an order without an Idempotency-Key (no dedupe possible)', async () => {
     const a = await createActors(app);
     const res = await app.inject({
       method: 'POST',
@@ -62,7 +62,58 @@ describe('auth and error format', () => {
       headers: auth(a.customers[0].token),
       payload: { restaurant_id: a.restaurants[0].id, total: 100 },
     });
-    expect(res.statusCode).toBe(400);
+    expect(res.statusCode).toBe(201);
+  });
+
+  it('accepts alternative field spellings', async () => {
+    const a = await createActors(app);
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/orders',
+      headers: { ...auth(a.customers[0].token), 'idempotency-key': randomUUID() },
+      payload: {
+        restaurantId: a.restaurants[0].id,
+        items: [{ item: 'Dosa', quantity: '3', unit_price: 60 }],
+        delivery_location: { latitude: '19.08', longitude: 72.88 },
+      },
+    });
+    expect(res.statusCode).toBe(201);
+    expect(res.json()).toMatchObject({ total: 180, drop: { lat: 19.08, lng: 72.88 } });
+  });
+
+  it('lets an explicit total win over the item sum', async () => {
+    const a = await createActors(app);
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/orders',
+      headers: { ...auth(a.customers[0].token), 'idempotency-key': randomUUID() },
+      payload: { restaurant_id: a.restaurants[0].id, items: [{ name: 'x', qty: 1, price: 10 }], total: 99.5 },
+    });
+    expect(res.json().total).toBe(99.5);
+  });
+
+  it('takes the total from the payment when the order had no prices', async () => {
+    const a = await createActors(app);
+    const order = (
+      await app.inject({
+        method: 'POST',
+        url: '/api/orders',
+        headers: auth(a.customers[0].token),
+        payload: { restaurant_id: a.restaurants[0].id },
+      })
+    ).json();
+    expect(order.total).toBe(0);
+    expect((await sendWebhook(app, paymentEvent(order.id, 321))).statusCode).toBe(200);
+    const got = await app.inject({ method: 'GET', url: `/api/orders/${order.id}`, headers: auth(a.customers[0].token) });
+    expect(got.json()).toMatchObject({ total: 321, payment_status: 'PAID' });
+  });
+
+  it('accepts status values in any case', async () => {
+    const a = await createActors(app);
+    const order = (await placeOrder(app, a)).json();
+    const res = await setStatus(app, a.customers[0].token, order.id, 'canceled');
+    expect(res.statusCode).toBe(200);
+    expect(res.json().status).toBe('CANCELLED');
   });
 
   it('register + login work', async () => {

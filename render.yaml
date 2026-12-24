@@ -10,9 +10,9 @@ services:
     healthCheckPath: /health
     envVars:
       - key: NODE_VERSION
-        value: "22"
+        value: "24"
       - key: DATABASE_URL
-        sync: false # paste the Neon connection string in the dashboard
+        sync: false # Neon DIRECT (unpooled) connection string, not the -pooler host
       - key: REDIS_URL
         sync: false # paste the Upstash rediss:// URL in the dashboard
       - key: JWT_SECRET

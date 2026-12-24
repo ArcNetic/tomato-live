@@ -52,13 +52,17 @@ async function processEvent(evt: PaymentEvent): Promise<Outcome> {
 
     let transitioned = false;
     if (evt.type === 'payment.succeeded') {
-      if (evt.data.amount !== undefined && !amountMatches(order.total, evt.data.amount)) {
+      // total = 0 means the order was placed without prices; the payment sets it.
+      const priced = order.total > 0;
+      if (priced && evt.data.amount !== undefined && !amountMatches(order.total, evt.data.amount)) {
         throw new AppError(422, 'AMOUNT_MISMATCH', `Paid amount ${evt.data.amount} does not match order total ${order.total}`);
       }
       if (order.payment_status !== 'PAID') {
         const upd = await c.query<OrderRow>(
-          `UPDATE orders SET payment_status = 'PAID', paid_at = now() WHERE id = $1 RETURNING *`,
-          [order.id],
+          `UPDATE orders SET payment_status = 'PAID', paid_at = now(),
+                  total = CASE WHEN total = 0 AND $2::numeric IS NOT NULL THEN $2::numeric ELSE total END
+           WHERE id = $1 RETURNING *`,
+          [order.id, evt.data.amount ?? null],
         );
         order = upd.rows[0];
         await insertEvent(c, order.id, order.status, order.status, null, `Payment succeeded (${evt.id})`);

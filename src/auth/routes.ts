@@ -71,7 +71,7 @@ export const authRoutes: FastifyPluginAsyncZod = async (app) => {
 
   app.get(
     '/api/auth/me',
-    { preHandler: authenticate, schema: { tags: ['auth'], summary: 'Who am I', security: [{ bearerAuth: [] }] } },
+    { onRequest: authenticate, schema: { tags: ['auth'], summary: 'Who am I', security: [{ bearerAuth: [] }] } },
     async (req) => {
       const { rows } = await pool.query('SELECT id, role, name, email, lat, lng FROM users WHERE id = $1', [req.user.sub]);
       if (!rows[0]) throw unauthorized('User no longer exists');
