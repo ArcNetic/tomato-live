@@ -1,0 +1,33 @@
+# Render Blueprint: one free web service. Postgres is Neon and Redis is Upstash
+# (Render's free Postgres expires after 30 days; the app must stay live until 31 Jan).
+services:
+  - type: web
+    name: tomato-live
+    runtime: node
+    plan: free
+    buildCommand: npm ci
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: DATABASE_URL
+        sync: false # paste the Neon connection string in the dashboard
+      - key: REDIS_URL
+        sync: false # paste the Upstash rediss:// URL in the dashboard
+      - key: JWT_SECRET
+        generateValue: true
+      - key: WEBHOOK_SECRET
+        value: whsec_aiopen_r2_test
+      - key: EVAL_MODE
+        value: "true"
+      - key: AUTO_ACCEPT_ON_PAYMENT
+        value: "false"
+      - key: WEBHOOK_DUPLICATE_STATUS
+        value: "409"
+      - key: ADMIN_EMAIL
+        sync: false
+      - key: ADMIN_PASSWORD
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
