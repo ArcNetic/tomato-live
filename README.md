@@ -172,7 +172,7 @@ The accepted order shows the other one in `batched_with_order_id`. A rider who l
 
 | Endpoint | Limit per minute |
 |---|---|
-| Everything by default | 1,200 per user (`RATE_LIMIT_PER_MIN`), or per IP without a valid token |
+| Everything by default | 6,000 per user (`RATE_LIMIT_PER_MIN`), or per IP without a valid token |
 | `POST /api/support/ask` | 20 per user |
 | `POST /api/auth/login` | 20 per IP |
 | `POST /api/auth/register` | 60 per IP |

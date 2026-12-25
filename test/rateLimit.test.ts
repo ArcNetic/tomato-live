@@ -10,7 +10,7 @@ beforeAll(async () => {
 });
 afterAll(async () => {
   await app.close();
-  config.RATE_LIMIT_PER_MIN = 1200;
+  config.RATE_LIMIT_PER_MIN = 6000;
 });
 
 const times = <T>(n: number, fn: (i: number) => Promise<T>) => Promise.all(Array.from({ length: n }, (_, i) => fn(i)));
