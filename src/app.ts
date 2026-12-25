@@ -17,6 +17,7 @@ import { orderRoutes } from './orders/routes.js';
 import { paymentRoutes } from './payments/routes.js';
 import { evalRoutes } from './eval/routes.js';
 import { riderRoutes } from './riders/routes.js';
+import { trackingRoutes } from './tracking/routes.js';
 
 /** Maps Fastify's own error codes to our codes. */
 const FASTIFY_CODES: Record<number, string> = {
@@ -32,7 +33,16 @@ const FASTIFY_CODES: Record<number, string> = {
 
 export async function buildApp() {
   const app = Fastify({
-    logger: config.NODE_ENV === 'test' ? false : { level: 'info' },
+    logger:
+      config.NODE_ENV === 'test'
+        ? false
+        : {
+            level: 'info',
+            serializers: {
+              // Tracking may carry the JWT in the URL: keep it out of the logs.
+              req: (req) => ({ method: req.method, url: req.url?.replace(/([?&]token=)[^&]+/, '$1***') }),
+            },
+          },
     trustProxy: true,
     bodyLimit: 256 * 1024,
   });
@@ -118,6 +128,7 @@ export async function buildApp() {
   await app.register(authRoutes);
   await app.register(orderRoutes);
   await app.register(riderRoutes);
+  await app.register(trackingRoutes);
   await app.register(paymentRoutes);
   if (config.EVAL_MODE) await app.register(evalRoutes);
 

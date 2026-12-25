@@ -18,6 +18,10 @@ export async function recordPositions(riders: (Point & { id: string })[]) {
   pipe.geoadd(keys.riderGeo, ...riders.flatMap((r) => [r.lng, r.lat, r.id]));
   pipe.zadd(keys.riderLastSeen, ...riders.flatMap((r) => [now, r.id]));
   pipe.hset(keys.riderLastPing, ...riders.flatMap((r) => [r.id, JSON.stringify({ lat: r.lat, lng: r.lng, at: now })]));
+  // Tell customers who are tracking this rider's orders.
+  for (const r of riders) {
+    pipe.publish(keys.riderChannel(r.id), JSON.stringify({ lat: r.lat, lng: r.lng, at: new Date(now).toISOString() }));
+  }
   // exec() resolves even when commands fail; each result is [error, value].
   const failed = ((await pipe.exec()) ?? []).find(([err]) => err);
   if (failed) throw failed[0];

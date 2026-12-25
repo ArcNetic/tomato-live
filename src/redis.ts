@@ -28,5 +28,6 @@ export const keys = {
   riderGeo: 'riders:geo', // GEO set: online rider_id -> position (nearest-rider search)
   riderLastSeen: 'riders:last_seen', // sorted set: online rider_id -> unix ms of last ping
   riderLastPing: 'riders:last_ping', // hash: rider_id -> {lat,lng,at}; kept after going offline
-  orderChannel: (orderId: string) => `order:${orderId}`, // pub/sub for tracking
+  orderChannel: (orderId: string) => `order:${orderId}`, // pub/sub: status changes
+  riderChannel: (riderId: string) => `rider:${riderId}:location`, // pub/sub: live position
 };
