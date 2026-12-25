@@ -1,5 +1,7 @@
 # Tomato Live: order dispatch and live tracking backend
 
+[![CI](https://github.com/ArcNetic/tomato-live/actions/workflows/ci.yml/badge.svg)](https://github.com/ArcNetic/tomato-live/actions/workflows/ci.yml)
+
 Backend for a food-delivery platform. It takes orders, takes payment through a signed webhook, assigns the nearest free rider without ever double-assigning, and streams the rider's live position and ETA to the customer.
 
 - **Live API:** https://tomato-live-sg.onrender.com
@@ -145,6 +147,8 @@ POST /api/orders/<id>/status                {"status":"PICKED_UP"}, then {"statu
 | Constraints | unique index: one live offer per order; CHECK: `active_load <= capacity` |
 
 **Measured on the live deployment** (`npm run simulate`, 300 orders, 100 riders, 2 minutes): 300 delivered, 0 double assignments, 0 riders over capacity, READY to accepted in 1.0 to 1.6 s median (p95 1.8 to 3.9 s) over three runs, including the riders' 1 s polling interval.
+
+**One failing order:** if dispatching an order throws, only that order is moved back 5 s in the queue. The others carry on.
 
 **Late accept:** accept and expire both require `status = 'PENDING'`, so only one can succeed. A late rider gets `409 OFFER_EXPIRED`.
 
