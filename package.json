@@ -7,7 +7,7 @@
     "start": "tsx src/server.ts",
     "migrate": "tsx src/db/migrate.ts",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run",
+    "test": "node scripts/test.mjs",
     "simulate": "tsx scripts/simulate.ts",
     "db:up": "docker compose up -d"
   },
