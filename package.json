@@ -8,6 +8,7 @@
     "migrate": "tsx src/db/migrate.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "simulate": "tsx scripts/simulate.ts",
     "db:up": "docker compose up -d"
   },
   "type": "module",

@@ -2,11 +2,11 @@
 
 Backend for a food-delivery platform. It takes orders, takes payment through a signed webhook, assigns the nearest free rider without ever double-assigning, and streams the rider's live position and ETA to the customer.
 
-- **Live API:** _coming soon_
-- **OpenAPI docs:** `/docs`
+- **Live API:** https://tomato-live-1x9u.onrender.com
+- **OpenAPI docs:** https://tomato-live-1x9u.onrender.com/docs
 - **Stack:** Node 22, TypeScript, Fastify, zod, PostgreSQL (Neon), Redis (Upstash)
 
-> Status: Day 1 is done: auth, orders, state machine, idempotency, payment webhook, test hooks. Dispatch, live tracking and AI support are in progress.
+> Status: auth, orders, payments, rider locations and dispatch are done. Live tracking and AI support are in progress.
 
 ## Architecture
 
@@ -25,9 +25,12 @@ Backend for a food-delivery platform. It takes orders, takes payment through a s
 | Auth, roles, JWT | `src/auth` |
 | Orders + state machine + idempotency | `src/orders` |
 | Payment webhook (HMAC) | `src/payments` |
+| Rider locations, nearest-rider search | `src/riders` |
+| Dispatch worker, offers, accept / expire | `src/dispatch` |
+| Load simulator | `scripts/simulate.ts` |
 | Test hooks (`EVAL_MODE`) | `src/eval` |
 | Single error format | `src/errors.ts`, `src/app.ts` |
-| Schema | `migrations/001_init.sql` |
+| Schema | `migrations/` |
 
 ## Run locally
 
@@ -37,6 +40,8 @@ cp .env.example .env
 npm run db:up        # Postgres :54329 + Redis :63799 in Docker
 npm run dev          # http://localhost:3000, docs at /docs (migrations run on boot)
 npm test             # integration tests against the local DB/Redis
+npm run simulate     # 200 orders, 100 moving riders (server must be running)
+npm run simulate -- --base https://tomato-live-1x9u.onrender.com --orders 300 --duration 120
 ```
 
 ## API summary
@@ -56,6 +61,13 @@ All errors use one format:
 | GET | `/api/orders/:id` | owner, restaurant, rider, admin | includes `id`, `status`, `total` |
 | POST | `/api/orders/:id/status` | per transition table | `{"status": "...", "reason"?}` |
 | GET | `/api/orders/:id/events` | as above | status history |
+| POST | `/api/riders/:id/location` | that rider | ping every 5 s: `{"lat": 19.07, "lng": 72.87}` |
+| GET | `/api/riders/:id` | that rider, admin | online, last position, load |
+| GET | `/api/riders/nearby?lat=&lng=` | restaurant, admin | online riders, nearest first |
+| GET | `/api/riders/:id/offers` | that rider | `{"offers": [{"offer_id", "order_id"}]}` |
+| POST | `/api/riders/:id/offers/:offerId/accept` | that rider | no body; late accept is `409 OFFER_EXPIRED` |
+| POST | `/api/riders/:id/offers/:offerId/decline` | that rider | moves on immediately |
+| POST | `/api/admin/orders/:id/redispatch` | admin | search again after the dispatcher gave up |
 | POST | `/api/payments/webhook` | payment provider | HMAC signed |
 | POST | `/api/eval/actors` | test hook | only when `EVAL_MODE=true` |
 
@@ -91,6 +103,41 @@ Illegal transitions return `409 INVALID_TRANSITION`. Each transition locks the o
 2. **Timestamp window:** the timestamp must be within 5 minutes, so old captured requests can't be replayed.
 3. **Event-id dedupe:** the event `id` is the primary key of `payment_events` and is inserted in the same transaction as the effect, so a replay is never processed twice (`409 DUPLICATE_EVENT`).
 4. **Amount check:** the amount must match the order total. A mismatch returns `422` and the event isn't recorded.
+
+### Example: from order to delivery
+
+```
+POST /api/eval/actors                       {"riders":3,"restaurants":1,"customers":1,"near":{"lat":19.076,"lng":72.8777},"rider_capacity":2}
+POST /api/orders                            {"restaurant_id":"<id>","items":[{"name":"Paneer roll","qty":2,"price":120}]}   customer token, Idempotency-Key
+POST /api/payments/webhook                  {"id":"evt_1","type":"payment.succeeded","data":{"order_id":"<id>","amount":240}}   X-Signature
+POST /api/orders/<id>/status                {"status":"ACCEPTED"}, then {"status":"READY"}      restaurant token
+POST /api/riders/<id>/location              {"lat":19.0761,"lng":72.8775}                       rider token, every 5 s
+GET  /api/riders/<id>/offers                                                                    rider token
+POST /api/riders/<id>/offers/<offer>/accept                                                     rider token
+POST /api/orders/<id>/status                {"status":"PICKED_UP"}, then {"status":"DELIVERED"} rider token
+```
+
+### Rider locations
+- A ping is one Redis pipeline (one round trip): `GEOADD` for the position, `ZADD` for the last-seen time, `HSET` for the last known position. Nothing is written to Postgres.
+- Every ping overwrites the previous one, so storage is one entry per rider however often they ping.
+- **Offline after 60 s:** each nearest-rider search first drops riders whose last ping is older than 60 s, in the same atomic Lua script. No background sweeper is needed.
+- **Scaling out:** API instances are stateless, and the GEO key can be split by city or zone.
+
+### Dispatch
+1. READY writes a row to `dispatch_jobs` in the same transaction as the status change, and nudges the worker. The HTTP request never dispatches.
+2. The worker claims the job with `FOR UPDATE SKIP LOCKED`, finds online riders within 5 km (then 8, then 12), and picks the nearest one with a free slot.
+3. In one transaction it reserves the rider's slot, creates a 30 s offer and removes the job.
+4. No accept in 30 s: the offer expires, the slot is released and the order goes to the next rider. After 10 minutes without a rider the order is left for ops (`redispatch`).
+
+**Why an order can't go to two riders, or a rider go over capacity:**
+
+| Layer | Mechanism |
+|---|---|
+| Queue | `SKIP LOCKED`: one worker per order |
+| Conditional updates | accept needs `status = 'PENDING' AND expires_at > now`; reserving needs `active_load < capacity` |
+| Constraints | unique index: one live offer per order; CHECK: `active_load <= capacity` |
+
+**Late accept:** accept and expire both require `status = 'PENDING'`, so only one can succeed. A late rider gets `409 OFFER_EXPIRED`.
 
 ## Environment variables
 See [.env.example](.env.example).
