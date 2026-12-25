@@ -6,7 +6,7 @@ Backend for a food-delivery platform. It takes orders, takes payment through a s
 - **OpenAPI docs:** https://tomato-live-sg.onrender.com/docs
 - **Stack:** Node 22, TypeScript, Fastify, zod, PostgreSQL (Neon), Redis (Upstash)
 
-> Status: auth, orders, payments, rider locations and dispatch are done. Live tracking and AI support are in progress.
+> Status: auth, orders, payments, rider locations, dispatch and live tracking are done. AI support is in progress.
 
 ## Architecture
 
@@ -26,6 +26,7 @@ Backend for a food-delivery platform. It takes orders, takes payment through a s
 | Orders + state machine + idempotency | `src/orders` |
 | Payment webhook (HMAC) | `src/payments` |
 | Rider locations, nearest-rider search | `src/riders` |
+| Live tracking (SSE), ETA | `src/tracking` |
 | Dispatch worker, offers, accept / expire | `src/dispatch` |
 | Load simulator | `scripts/simulate.ts` |
 | Test hooks (`EVAL_MODE`) | `src/eval` |
@@ -61,6 +62,7 @@ All errors use one format:
 | GET | `/api/orders/:id` | owner, restaurant, rider, admin | includes `id`, `status`, `total` |
 | POST | `/api/orders/:id/status` | per transition table | `{"status": "...", "reason"?}` |
 | GET | `/api/orders/:id/events` | as above | status history |
+| GET | `/api/orders/:id/track` | as above | live SSE stream, see [Live tracking](#live-tracking) |
 | POST | `/api/riders/:id/location` | that rider | ping every 5 s: `{"lat": 19.07, "lng": 72.87}` |
 | GET | `/api/riders/:id` | that rider, admin | online, last position, load |
 | GET | `/api/riders/nearby?lat=&lng=` | restaurant, admin | online riders, nearest first |
@@ -140,6 +142,43 @@ POST /api/orders/<id>/status                {"status":"PICKED_UP"}, then {"statu
 **Measured on the live deployment** (`npm run simulate`, 300 orders, 100 riders, 2 minutes): 300 delivered, 0 double assignments, 0 riders over capacity, READY to accepted in 1.0 s median and 1.8 s p95, including the riders' 1 s polling interval.
 
 **Late accept:** accept and expire both require `status = 'PENDING'`, so only one can succeed. A late rider gets `409 OFFER_EXPIRED`.
+
+### Live tracking
+
+`GET /api/orders/:id/track` is a Server-Sent Events stream. Send the JWT in the `Authorization` header, or as `?token=<jwt>` (browsers' `EventSource` can't set headers).
+
+```bash
+curl -N -H "Authorization: Bearer <customer token>" https://tomato-live-sg.onrender.com/api/orders/<id>/track
+```
+```js
+const es = new EventSource(`/api/orders/${id}/track?token=${jwt}`);
+es.addEventListener('location', (e) => console.log(JSON.parse(e.data)));
+```
+
+| Event | Sent when |
+|---|---|
+| `snapshot` | on connect: the full current state |
+| `payment` | the payment result arrives |
+| `status` | the order status changes |
+| `assigned` | a rider accepts the order |
+| `location` | the assigned rider pings (every 5 s) |
+| `eta` | the ETA in minutes changed with no other event, for example while cooking |
+
+Every event carries the same complete JSON, so a client only ever needs the latest one:
+
+```
+id: 1766650000000
+event: location
+data: {"type":"location","order_id":"...","status":"PICKED_UP","payment_status":"PAID","rider_id":"...",
+       "rider_location":{"lat":19.0761,"lng":72.8775,"at":"2025-12-25T08:00:00.000Z"},
+       "eta_seconds":412,"eta_minutes":7,"eta_at":"2025-12-25T08:06:52.000Z","distance_km":2.29}
+```
+(`data` is a single line on the wire.) The stream ends after `DELIVERED` or `CANCELLED`. A `: ping` comment every 15 s keeps proxies from closing it.
+
+- **How it works:** pings and status changes are published to Redis channels, and each stream listens to its order and to its assigned rider. One Redis connection serves all streams, and it works across several API instances.
+- **Nothing is missed on connect:** the stream subscribes before it reads the snapshot.
+- **ETA:** straight-line distance × 1.3 at 20 km/h. Before pickup it covers rider → restaurant → customer plus one minute for handover; before a rider is assigned it adds the remaining cooking time and time to find a rider.
+- `GET /api/orders/:id` returns the same `rider_location` and ETA for clients that poll.
 
 ## Environment variables
 See [.env.example](.env.example).
