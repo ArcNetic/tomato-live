@@ -4,9 +4,9 @@ Backend for a food-delivery platform. It takes orders, takes payment through a s
 
 - **Live API:** https://tomato-live-sg.onrender.com
 - **OpenAPI docs:** https://tomato-live-sg.onrender.com/docs
-- **Stack:** Node 22, TypeScript, Fastify, zod, PostgreSQL (Neon), Redis (Upstash)
+- **Stack:** Node 22, TypeScript, Fastify, zod, PostgreSQL (Neon), Redis (Upstash), Google Gemini (AI support)
 
-> Status: auth, orders, payments, rider locations, dispatch and live tracking are done. AI support is in progress.
+> Status: all mandatory requirements (M1 to M7) are live, plus race tests (G1) and the simulator (G2).
 
 ## Architecture
 
@@ -27,6 +27,7 @@ Backend for a food-delivery platform. It takes orders, takes payment through a s
 | Payment webhook (HMAC) | `src/payments` |
 | Rider locations, nearest-rider search | `src/riders` |
 | Live tracking (SSE), ETA | `src/tracking` |
+| AI support, delay classification | `src/support` |
 | Dispatch worker, offers, accept / expire | `src/dispatch` |
 | Load simulator | `scripts/simulate.ts` |
 | Test hooks (`EVAL_MODE`) | `src/eval` |
@@ -70,6 +71,9 @@ All errors use one format:
 | POST | `/api/riders/:id/offers/:offerId/accept` | that rider | no body; late accept is `409 OFFER_EXPIRED` |
 | POST | `/api/riders/:id/offers/:offerId/decline` | that rider | moves on immediately |
 | POST | `/api/admin/orders/:id/redispatch` | admin | search again after the dispatcher gave up |
+| POST | `/api/support/ask` | customer, or anyone who can view the order | `{"order_id": "...", "question": "Where is my order?"}` |
+| GET | `/api/orders/:id/delay` | as above | late or not, and why |
+| GET | `/api/ops/delays` | admin, restaurant (own orders) | delayed active orders grouped by reason |
 | POST | `/api/payments/webhook` | payment provider | HMAC signed |
 | POST | `/api/eval/actors` | test hook | only when `EVAL_MODE=true` |
 
@@ -179,6 +183,28 @@ data: {"type":"location","order_id":"...","status":"PICKED_UP","payment_status":
 - **Nothing is missed on connect:** the stream subscribes before it reads the snapshot.
 - **ETA:** straight-line distance × 1.3 at 20 km/h. Before pickup it covers rider → restaurant → customer plus one minute to collect the food. Before a rider is assigned it adds the remaining cooking time and 7 minutes to find a rider. It always includes 30 s at the door.
 - `GET /api/orders/:id` returns the same `rider_location` and ETA for clients that poll.
+
+### AI support
+
+`POST /api/support/ask` answers "where is my order?" and "why is it late?" from live order data.
+
+```json
+{
+  "answer": "Your order is PICKED_UP, which means the rider has your food and is on the way to you. It is expected at 5:33 pm IST.",
+  "order_id": "...", "order_status": "PICKED_UP", "delay_reason": "ON_TIME", "is_late": false, "minutes_late": 0,
+  "eta_minutes": 7, "tools_used": ["get_order", "get_rider_location"], "answered_by": "llm"
+}
+```
+Without `order_id`, an id inside the question is used, or else the customer's latest order.
+
+**How it avoids inventing a status:**
+1. **A tool call is forced first** (`get_order`, `get_rider_location`, `get_order_timeline`, `get_delay_analysis`), so the model never answers without data.
+2. **Tools take no arguments.** They are bound to the one order the caller may see, so no prompt can reach another customer's order.
+3. **The answer is checked before it is sent.** It must name the real status and no other, and every number of minutes, distance and clock time must appear in a tool result.
+4. **Fallback:** an answer that fails the check, or a model that is down or rate-limited, is replaced by an answer built directly from the data (`answered_by: "template"`).
+5. `order_status` and `delay_reason` come from the database and rules, never from the model.
+
+**Delay reasons** are rules over the order's timestamps, so the same order always gets the same reason. The stage that overran the most is the cause: `PAYMENT_PENDING`, `PAYMENT_FAILED`, `RESTAURANT_NOT_ACCEPTED`, `RESTAURANT_SLOW`, `NO_RIDER_AVAILABLE`, `RIDERS_NOT_RESPONDING`, `RIDER_SLOW_PICKUP`, `RIDER_OFFLINE`, `IN_TRANSIT_DELAY`, `LONGER_THAN_ESTIMATED` or `ON_TIME`.
 
 ## Environment variables
 See [.env.example](.env.example).
