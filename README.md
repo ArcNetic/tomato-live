@@ -6,7 +6,7 @@ Backend for a food-delivery platform. It takes orders, takes payment through a s
 - **OpenAPI docs:** https://tomato-live-sg.onrender.com/docs
 - **Stack:** Node 22, TypeScript, Fastify, zod, PostgreSQL (Neon), Redis (Upstash), Google Gemini (AI support)
 
-> Status: all mandatory requirements (M1 to M7) are live, plus race tests (G1) and the simulator (G2).
+> Status: all mandatory requirements (M1 to M7) are live, plus race tests (G1), the simulator (G2) and all three bonus features: batching, surge-aware assignment and rate limiting.
 
 ## Architecture
 
@@ -70,6 +70,7 @@ All errors use one format:
 | GET | `/api/riders/:id/offers` | that rider | `{"offers": [{"offer_id", "order_id"}]}` |
 | POST | `/api/riders/:id/offers/:offerId/accept` | that rider | no body; late accept is `409 OFFER_EXPIRED` |
 | POST | `/api/riders/:id/offers/:offerId/decline` | that rider | moves on immediately |
+| GET | `/api/surge?lat=&lng=` | any | surge level around a point |
 | POST | `/api/admin/orders/:id/redispatch` | admin | search again after the dispatcher gave up |
 | POST | `/api/support/ask` | customer, or anyone who can view the order | `{"order_id": "...", "question": "Where is my order?"}` |
 | GET | `/api/orders/:id/delay` | as above | late or not, and why |
@@ -131,7 +132,7 @@ POST /api/orders/<id>/status                {"status":"PICKED_UP"}, then {"statu
 
 ### Dispatch
 1. READY writes a row to `dispatch_jobs` in the same transaction as the status change, and nudges the worker. The HTTP request never dispatches.
-2. The worker claims the job with `FOR UPDATE SKIP LOCKED`, finds online riders within 5 km (then 8, then 12), and picks the nearest one with a free slot.
+2. The worker claims the job with `FOR UPDATE SKIP LOCKED`, finds online riders within 5 km (then 8, then 12), and picks the nearest one with a free slot (see [Batching and surge](#batching-and-surge) for the exceptions).
 3. In one transaction it reserves the rider's slot, creates a 30 s offer and removes the job.
 4. No accept in 30 s: the offer expires, the slot is released and the order goes to the next rider. After 10 minutes without a rider the order is left for ops (`redispatch`).
 
@@ -146,6 +147,34 @@ POST /api/orders/<id>/status                {"status":"PICKED_UP"}, then {"statu
 **Measured on the live deployment** (`npm run simulate`, 300 orders, 100 riders, 2 minutes): 300 delivered, 0 double assignments, 0 riders over capacity, READY to accepted in 1.0 s median and 1.8 s p95, including the riders' 1 s polling interval.
 
 **Late accept:** accept and expire both require `status = 'PENDING'`, so only one can succeed. A late rider gets `409 OFFER_EXPIRED`.
+
+### Batching and surge
+
+The rules are pure functions in `src/dispatch/strategy.ts`.
+
+**Batching:** if a free rider is already on the way to collect one order, a second order on the same route goes to them instead of to the nearest rider, when all of these hold:
+
+| Rule | Normal | In a surge |
+|---|---|---|
+| The two restaurants are close together | ≤ 1 km | ≤ 1.5 km |
+| Extra ride compared with the longer order alone | ≤ 1.5 km | ≤ 3 km |
+| The rider is barely further away than the nearest one | ≤ 1 km | ≤ 2 km |
+
+The accepted order shows the other one in `batched_with_order_id`. A rider who let an offer expire is not picked again through batching. The ETA does not yet count the other order's stop.
+
+**Surge:** the zone is within 5 km of the restaurant. It is in surge when more than 2 orders are waiting and there are at least 1.5 of them per free rider slot. Dispatch then searches 12 km at once instead of widening step by step, and accepts longer batching detours. Orders carry a `surge_multiplier` from 1.0 to 2.0, and `GET /api/surge?lat=&lng=` shows the level at any point.
+
+### Rate limiting
+
+| Endpoint | Limit per minute |
+|---|---|
+| Everything by default | 1,200 per user (`RATE_LIMIT_PER_MIN`), or per IP without a valid token |
+| `POST /api/support/ask` | 20 per user |
+| `POST /api/auth/login` | 20 per IP |
+| `POST /api/auth/register` | 60 per IP |
+| `/health`, the signed payment webhook, the test hook | none |
+
+Over the limit is `429 RATE_LIMITED` with `retry-after`; every limited response has `x-ratelimit-*` headers. Limits are per user because many riders can share one IP. Tokens are verified before they are counted, so invented user ids don't help.
 
 ### Live tracking
 

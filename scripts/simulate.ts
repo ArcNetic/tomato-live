@@ -71,6 +71,8 @@ interface Job { order: SimOrder; pickup: Point; drop: Point; pickedUp: boolean }
 
 const orders = new Map<string, SimOrder>();
 let overCapacity = 0;
+let batched = 0;
+let surged = 0;
 let finished = false;
 
 function moveTowards(from: Point, to: Point, km: number): Point {
@@ -111,6 +113,8 @@ async function runRider(rider: Actor) {
       }
       order.acceptedBy.push(rider.id);
       order.assignedAt ??= Date.now();
+      if (r.body.order.batched_with_order_id) batched++;
+      if (r.body.order.surge_multiplier > 1) surged++;
       jobs.push({ order, pickup: r.body.order.pickup, drop: r.body.order.drop, pickedUp: false });
       if (jobs.length > CAPACITY) overCapacity++;
     }
@@ -200,6 +204,7 @@ async function main() {
 
   console.log(`\nFinished in ${Math.round((Date.now() - start) / 1000)}s, ${requests} requests. ${progress()}`);
   console.log(`READY -> assigned: median ${pct(waits, 0.5)} ms, p95 ${pct(waits, 0.95)} ms, max ${waits.at(-1) ?? 0} ms`);
+  console.log(`batched with another order:  ${batched}, assigned during a surge: ${surged}`);
   console.log(`double-assigned orders:      ${doubleAssigned}`);
   console.log(`riders over capacity:        ${overCapacity}`);
   console.log(`order/rider mismatches:      ${mismatched}`);
