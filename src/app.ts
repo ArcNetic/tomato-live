@@ -12,6 +12,7 @@ import { pool } from './db/pool.js';
 import { redis } from './redis.js';
 import { AppError, errorBody } from './errors.js';
 import { authPlugin } from './auth/auth.js';
+import { LIMITS, rateLimitPlugin } from './lib/rateLimit.js';
 import { authRoutes } from './auth/routes.js';
 import { orderRoutes } from './orders/routes.js';
 import { paymentRoutes } from './payments/routes.js';
@@ -109,12 +110,13 @@ export async function buildApp() {
 
   // ---- Modules -------------------------------------------------------------
   await app.register(authPlugin);
+  await app.register(rateLimitPlugin);
 
   app.get('/', { schema: { hide: true } }, async () => ({ name: 'Tomato Live API', docs: '/docs', health: '/health' }));
 
   // Cheap liveness check for uptime pingers. ?deep=1 also checks Postgres and
   // Redis. That's kept optional so pingers don't keep the free DB awake.
-  app.get('/health', { schema: { tags: ['meta'], summary: 'Health check (?deep=1 checks DB and Redis)' } }, async (req, reply) => {
+  app.get('/health', { config: LIMITS.none, schema: { tags: ['meta'], summary: 'Health check (?deep=1 checks DB and Redis)' } }, async (req, reply) => {
     const deep = (req.query as Record<string, string>)?.deep;
     if (!deep) return { status: 'ok' };
     try {

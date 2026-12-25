@@ -23,6 +23,7 @@ const schema = z.object({
   WEBHOOK_DUPLICATE_STATUS: z.coerce.number().int().default(409),
   RIDER_OFFLINE_SEC: z.coerce.number().positive().default(60),
   OFFER_TTL_SEC: z.coerce.number().positive().default(30),
+  RATE_LIMIT_PER_MIN: z.coerce.number().int().positive().default(1200),
   EVAL_MODE: bool,
   AUTO_ACCEPT_ON_PAYMENT: bool,
   ADMIN_EMAIL: z.string().optional(),

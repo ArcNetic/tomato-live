@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { config } from '../config.js';
 import { withTx } from '../db/pool.js';
 import { AppError, errorBody, notFound } from '../errors.js';
+import { LIMITS } from '../lib/rateLimit.js';
 import { publishOrderEvent } from '../lib/events.js';
 import { afterTransition, applyTransition, insertEvent, type OrderRow } from '../orders/service.js';
 import { verifySignature } from './signature.js';
@@ -98,6 +99,8 @@ export const paymentRoutes: FastifyPluginAsync = async (app) => {
   app.post(
     '/api/payments/webhook',
     {
+      // The provider sends bursts from few IPs, and unsigned requests are rejected before any database work.
+      config: LIMITS.none,
       schema: {
         tags: ['payments'],
         summary: 'Payment provider webhook (HMAC signed)',

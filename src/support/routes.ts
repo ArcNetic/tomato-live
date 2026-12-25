@@ -3,6 +3,7 @@ import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { authenticate, requireRole } from '../auth/auth.js';
 import { pool } from '../db/pool.js';
 import { notFound } from '../errors.js';
+import { LIMITS } from '../lib/rateLimit.js';
 import { isObj, pick } from '../lib/normalize.js';
 import { assertCanView, getOrder, type OrderRow } from '../orders/service.js';
 import { riderLocation, trackingView } from '../tracking/view.js';
@@ -22,6 +23,7 @@ export const supportRoutes: FastifyPluginAsyncZod = async (app) => {
   app.post(
     '/api/support/ask',
     {
+      config: LIMITS.support,
       onRequest: authenticate,
       schema: {
         tags: ['support'],

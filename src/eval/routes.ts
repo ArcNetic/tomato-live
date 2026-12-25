@@ -2,6 +2,7 @@ import { z } from 'zod';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { withTx } from '../db/pool.js';
 import { pointSchema, randomPointNear } from '../lib/geo.js';
+import { LIMITS } from '../lib/rateLimit.js';
 import { recordPositions } from '../riders/location.js';
 
 const body = z.object({
@@ -26,6 +27,7 @@ export const evalRoutes: FastifyPluginAsyncZod = async (app) => {
   app.post(
     '/api/eval/actors',
     {
+      config: LIMITS.none,
       schema: {
         tags: ['eval'],
         summary: 'Create test actors (EVAL_MODE only)',

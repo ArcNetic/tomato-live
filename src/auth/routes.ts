@@ -4,6 +4,7 @@ import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { pool, withTx } from '../db/pool.js';
 import { AppError, unauthorized } from '../errors.js';
 import { pointSchema } from '../lib/geo.js';
+import { LIMITS } from '../lib/rateLimit.js';
 import { authenticate } from './auth.js';
 
 const registerBody = z
@@ -29,7 +30,7 @@ const loginBody = z.object({
 export const authRoutes: FastifyPluginAsyncZod = async (app) => {
   app.post(
     '/api/auth/register',
-    { schema: { tags: ['auth'], summary: 'Create a customer, restaurant or rider account', body: registerBody } },
+    { config: LIMITS.register, schema: { tags: ['auth'], summary: 'Create a customer, restaurant or rider account', body: registerBody } },
     async (req, reply) => {
       const b = req.body;
       const hash = await bcrypt.hash(b.password, 10);
@@ -54,7 +55,7 @@ export const authRoutes: FastifyPluginAsyncZod = async (app) => {
 
   app.post(
     '/api/auth/login',
-    { schema: { tags: ['auth'], summary: 'Log in and get a JWT', body: loginBody } },
+    { config: LIMITS.login, schema: { tags: ['auth'], summary: 'Log in and get a JWT', body: loginBody } },
     async (req) => {
       const { rows } = await pool.query(
         'SELECT id, role, name, email, password_hash FROM users WHERE email = $1',
