@@ -144,7 +144,7 @@ POST /api/orders/<id>/status                {"status":"PICKED_UP"}, then {"statu
 | Conditional updates | accept needs `status = 'PENDING' AND expires_at > now`; reserving needs `active_load < capacity` |
 | Constraints | unique index: one live offer per order; CHECK: `active_load <= capacity` |
 
-**Measured on the live deployment** (`npm run simulate`, 300 orders, 100 riders, 2 minutes): 300 delivered, 0 double assignments, 0 riders over capacity, READY to accepted in 1.0 s median and 1.8 s p95, including the riders' 1 s polling interval.
+**Measured on the live deployment** (`npm run simulate`, 300 orders, 100 riders, 2 minutes): 300 delivered, 0 double assignments, 0 riders over capacity, READY to accepted in 1.0 to 1.6 s median (p95 1.8 to 3.9 s) over three runs, including the riders' 1 s polling interval.
 
 **Late accept:** accept and expire both require `status = 'PENDING'`, so only one can succeed. A late rider gets `409 OFFER_EXPIRED`.
 
