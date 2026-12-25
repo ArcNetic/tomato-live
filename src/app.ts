@@ -18,6 +18,7 @@ import { paymentRoutes } from './payments/routes.js';
 import { evalRoutes } from './eval/routes.js';
 import { riderRoutes } from './riders/routes.js';
 import { trackingRoutes } from './tracking/routes.js';
+import { supportRoutes } from './support/routes.js';
 
 /** Maps Fastify's own error codes to our codes. */
 const FASTIFY_CODES: Record<number, string> = {
@@ -129,6 +130,7 @@ export async function buildApp() {
   await app.register(orderRoutes);
   await app.register(riderRoutes);
   await app.register(trackingRoutes);
+  await app.register(supportRoutes);
   await app.register(paymentRoutes);
   if (config.EVAL_MODE) await app.register(evalRoutes);
 

@@ -27,7 +27,12 @@ const schema = z.object({
   AUTO_ACCEPT_ON_PAYMENT: bool,
   ADMIN_EMAIL: z.string().optional(),
   ADMIN_PASSWORD: z.string().optional(),
-  GEMINI_API_KEY: z.string().optional(),
+  GEMINI_API_KEY: z.string().trim().optional(),
+  // Tried in order; the next one is used when a model is rate-limited or down.
+  GEMINI_MODELS: z
+    .string()
+    .default('gemini-3.5-flash-lite,gemini-3.1-flash-lite')
+    .transform((s) => s.split(',').map((m) => m.trim()).filter(Boolean)),
 });
 
 export type Config = z.infer<typeof schema>;
