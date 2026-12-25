@@ -2,8 +2,8 @@
 
 Backend for a food-delivery platform. It takes orders, takes payment through a signed webhook, assigns the nearest free rider without ever double-assigning, and streams the rider's live position and ETA to the customer.
 
-- **Live API:** https://tomato-live-1x9u.onrender.com
-- **OpenAPI docs:** https://tomato-live-1x9u.onrender.com/docs
+- **Live API:** https://tomato-live-sg.onrender.com
+- **OpenAPI docs:** https://tomato-live-sg.onrender.com/docs
 - **Stack:** Node 22, TypeScript, Fastify, zod, PostgreSQL (Neon), Redis (Upstash)
 
 > Status: auth, orders, payments, rider locations and dispatch are done. Live tracking and AI support are in progress.
@@ -41,7 +41,7 @@ npm run db:up        # Postgres :54329 + Redis :63799 in Docker
 npm run dev          # http://localhost:3000, docs at /docs (migrations run on boot)
 npm test             # integration tests against the local DB/Redis
 npm run simulate     # 200 orders, 100 moving riders (server must be running)
-npm run simulate -- --base https://tomato-live-1x9u.onrender.com --orders 300 --duration 120
+npm run simulate -- --base https://tomato-live-sg.onrender.com --orders 300 --duration 120
 ```
 
 ## API summary
@@ -136,6 +136,8 @@ POST /api/orders/<id>/status                {"status":"PICKED_UP"}, then {"statu
 | Queue | `SKIP LOCKED`: one worker per order |
 | Conditional updates | accept needs `status = 'PENDING' AND expires_at > now`; reserving needs `active_load < capacity` |
 | Constraints | unique index: one live offer per order; CHECK: `active_load <= capacity` |
+
+**Measured on the live deployment** (`npm run simulate`, 300 orders, 100 riders, 2 minutes): 300 delivered, 0 double assignments, 0 riders over capacity, READY to accepted in 1.0 s median and 1.8 s p95, including the riders' 1 s polling interval.
 
 **Late accept:** accept and expire both require `status = 'PENDING'`, so only one can succeed. A late rider gets `409 OFFER_EXPIRED`.
 

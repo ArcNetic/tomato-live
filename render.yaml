@@ -5,6 +5,7 @@ services:
     name: tomato-live
     runtime: node
     plan: free
+    region: singapore # same region as Neon and Upstash; the default (Oregon) adds ~170 ms per query
     buildCommand: npm ci
     startCommand: npm start
     healthCheckPath: /health
