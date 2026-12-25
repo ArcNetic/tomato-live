@@ -23,11 +23,12 @@ export interface Actors {
 export async function createActors(
   app: FastifyInstance,
   counts: { riders?: number; restaurants?: number; customers?: number; rider_capacity?: number } = {},
+  near = NEAR,
 ): Promise<Actors> {
   const res = await app.inject({
     method: 'POST',
     url: '/api/eval/actors',
-    payload: { riders: 0, restaurants: 1, customers: 1, rider_capacity: 2, ...counts, near: NEAR },
+    payload: { riders: 0, restaurants: 1, customers: 1, rider_capacity: 2, ...counts, near },
   });
   if (res.statusCode !== 200) throw new Error(`eval actors failed: ${res.body}`);
   return res.json();
