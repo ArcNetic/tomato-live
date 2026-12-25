@@ -25,8 +25,8 @@ export function randomPointNear(center: Point, maxKm: number): Point {
   return { lat: center.lat + dLat, lng: center.lng + dLng };
 }
 
-/** Request-body schema for a coordinate. */
+/** Request-body schema for a coordinate. Redis GEO (Web Mercator) supports latitudes up to about 85 degrees. */
 export const pointSchema = z.object({
-  lat: z.number().min(-90).max(90),
+  lat: z.number().min(-85).max(85),
   lng: z.number().min(-180).max(180),
 });

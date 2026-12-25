@@ -11,11 +11,18 @@ export const pool = new pg.Pool({
   idleTimeoutMillis: 30_000,
 });
 
+// The database may close a connection at any time (Neon restarts, network).
+// The pool replaces it by itself, but without a listener Node treats the event
+// as an uncaught exception and the whole server exits.
+const onConnectionLost = (err: Error) => console.error(`[db] connection lost: ${err.message}`);
+pool.on('error', onConnectionLost);
+
 export type Db = pg.Pool | pg.PoolClient;
 
 /** Run fn inside a transaction: COMMIT if it resolves, ROLLBACK if it throws. */
 export async function withTx<T>(fn: (client: pg.PoolClient) => Promise<T>): Promise<T> {
   const client = await pool.connect();
+  client.on('error', onConnectionLost); // the pool only listens on idle connections
   try {
     await client.query('BEGIN');
     const result = await fn(client);
@@ -25,6 +32,7 @@ export async function withTx<T>(fn: (client: pg.PoolClient) => Promise<T>): Prom
     await client.query('ROLLBACK').catch(() => {});
     throw err;
   } finally {
+    client.off('error', onConnectionLost);
     client.release();
   }
 }

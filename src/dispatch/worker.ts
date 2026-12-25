@@ -13,7 +13,9 @@ const RADII_KM = [ZONE_KM, 8, 12];
 const LANES = 4; // orders dispatched in parallel by one worker
 const PING_WAKE_MS = 10_000;
 
-type Result = 'empty' | 'offered' | 'no_rider' | 'dropped';
+const FAILED_RETRY_SEC = 5;
+
+type Result = 'empty' | 'offered' | 'no_rider' | 'dropped' | 'failed';
 
 /**
  * Of the riders nearby, those with a free slot who haven't declined this order.
@@ -61,63 +63,79 @@ async function freeRiders(c: pg.PoolClient, orderId: string, nearby: NearbyRider
  * FOR UPDATE SKIP LOCKED: each job is claimed by one lane only; other lanes
  * and other processes skip it instead of waiting.
  */
-async function dispatchOne(): Promise<Result> {
-  return withTx(async (c) => {
-    const { rows } = await c.query<OrderRow & { attempts: number; gave_up: boolean }>(
-      `SELECT o.*, j.attempts, COALESCE(o.dispatch_deadline <= now(), false) AS gave_up
-       FROM dispatch_jobs j JOIN orders o ON o.id = j.order_id
-       WHERE j.run_at <= now()
-       ORDER BY j.run_at
-       LIMIT 1
-       FOR UPDATE OF j, o SKIP LOCKED`,
-    );
-    const order = rows[0];
-    if (!order) return 'empty';
-
-    if (order.status !== 'READY' || order.rider_id || order.gave_up) {
-      await c.query('DELETE FROM dispatch_jobs WHERE order_id = $1', [order.id]);
-      if (order.gave_up) await insertEvent(c, order.id, order.status, order.status, null, 'No rider found in time, needs ops');
-      return 'dropped';
-    }
-
-    const pickup = { lat: order.pickup_lat, lng: order.pickup_lng };
-    const drop = { lat: order.drop_lat, lng: order.drop_lng };
-    const inZone = await nearestRiders(pickup, ZONE_KM);
-    const { surge, multiplier } = await zoneSurge(c, pickup, inZone);
-
-    // Normally the radius grows with each failed attempt. In a surge, search the widest one at once.
-    const radius = surge ? RADII_KM.at(-1)! : RADII_KM[Math.min(order.attempts, RADII_KM.length - 1)];
-    const nearby = radius === ZONE_KM ? inZone : await nearestRiders(pickup, radius);
-
-    for (const rider of preferBatching(await freeRiders(c, order.id, nearby), { pickup, drop }, surge)) {
-      // Reserve a slot. The list may be stale by now, so this conditional
-      // UPDATE decides: 0 rows means another lane took the last slot.
-      const reserved = await c.query(
-        'UPDATE riders SET active_load = active_load + 1 WHERE user_id = $1 AND active_load < capacity',
-        [rider.riderId],
-      );
-      if (reserved.rowCount === 0) continue;
-
-      // The unique index offers_one_live_per_order rejects a second live offer.
-      await c.query(
-        `INSERT INTO offers (order_id, rider_id, distance_km, batched_with, surge_multiplier, expires_at)
-         VALUES ($1, $2, $3, $4, $5, clock_timestamp() + make_interval(secs => $6))`,
-        [order.id, rider.riderId, rider.distanceKm, rider.batchedWith ?? null, multiplier, config.OFFER_TTL_SEC],
-      );
-      await c.query('DELETE FROM dispatch_jobs WHERE order_id = $1', [order.id]);
-      return 'offered';
-    }
-
-    // Nobody free: try again shortly, less often as time goes on.
-    await c.query(
-      `UPDATE dispatch_jobs
-       SET attempts = attempts + 1, last_error = 'NO_RIDER_AVAILABLE',
-           run_at = now() + make_interval(secs => CASE WHEN attempts < 30 THEN 2 ELSE 10 END)
+async function dispatchOne(log: (err: unknown) => void): Promise<Result> {
+  let claimed: string | undefined;
+  try {
+    return await withTx((c) => dispatchNext(c, (orderId) => (claimed = orderId)));
+  } catch (err) {
+    if (!claimed) throw err;
+    // Move this job back, so one order that always fails can't block the others.
+    log(err);
+    await pool.query(
+      `UPDATE dispatch_jobs SET attempts = attempts + 1, last_error = $2, run_at = now() + make_interval(secs => $3)
        WHERE order_id = $1`,
-      [order.id],
+      [claimed, String((err as Error).message).slice(0, 300), FAILED_RETRY_SEC],
     );
-    return 'no_rider';
-  });
+    return 'failed';
+  }
+}
+
+async function dispatchNext(c: pg.PoolClient, onClaim: (orderId: string) => void): Promise<Result> {
+  const { rows } = await c.query<OrderRow & { attempts: number; gave_up: boolean }>(
+    `SELECT o.*, j.attempts, COALESCE(o.dispatch_deadline <= now(), false) AS gave_up
+     FROM dispatch_jobs j JOIN orders o ON o.id = j.order_id
+     WHERE j.run_at <= now()
+     ORDER BY j.run_at
+     LIMIT 1
+     FOR UPDATE OF j, o SKIP LOCKED`,
+  );
+  const order = rows[0];
+  if (!order) return 'empty';
+  onClaim(order.id);
+
+  if (order.status !== 'READY' || order.rider_id || order.gave_up) {
+    await c.query('DELETE FROM dispatch_jobs WHERE order_id = $1', [order.id]);
+    if (order.gave_up) await insertEvent(c, order.id, order.status, order.status, null, 'No rider found in time, needs ops');
+    return 'dropped';
+  }
+
+  const pickup = { lat: order.pickup_lat, lng: order.pickup_lng };
+  const drop = { lat: order.drop_lat, lng: order.drop_lng };
+  const inZone = await nearestRiders(pickup, ZONE_KM);
+  const { surge, multiplier } = await zoneSurge(c, pickup, inZone);
+
+  // Normally the radius grows with each failed attempt. In a surge, search the widest one at once.
+  const radius = surge ? RADII_KM.at(-1)! : RADII_KM[Math.min(order.attempts, RADII_KM.length - 1)];
+  const nearby = radius === ZONE_KM ? inZone : await nearestRiders(pickup, radius);
+
+  for (const rider of preferBatching(await freeRiders(c, order.id, nearby), { pickup, drop }, surge)) {
+    // Reserve a slot. The list may be stale by now, so this conditional
+    // UPDATE decides: 0 rows means another lane took the last slot.
+    const reserved = await c.query(
+      'UPDATE riders SET active_load = active_load + 1 WHERE user_id = $1 AND active_load < capacity',
+      [rider.riderId],
+    );
+    if (reserved.rowCount === 0) continue;
+
+    // The unique index offers_one_live_per_order rejects a second live offer.
+    await c.query(
+      `INSERT INTO offers (order_id, rider_id, distance_km, batched_with, surge_multiplier, expires_at)
+       VALUES ($1, $2, $3, $4, $5, clock_timestamp() + make_interval(secs => $6))`,
+      [order.id, rider.riderId, rider.distanceKm, rider.batchedWith ?? null, multiplier, config.OFFER_TTL_SEC],
+    );
+    await c.query('DELETE FROM dispatch_jobs WHERE order_id = $1', [order.id]);
+    return 'offered';
+  }
+
+  // Nobody free: try again shortly, less often as time goes on.
+  await c.query(
+    `UPDATE dispatch_jobs
+     SET attempts = attempts + 1, last_error = 'NO_RIDER_AVAILABLE',
+         run_at = now() + make_interval(secs => CASE WHEN attempts < 30 THEN 2 ELSE 10 END)
+     WHERE order_id = $1`,
+    [order.id],
+  );
+  return 'no_rider';
 }
 
 /**
@@ -143,7 +161,7 @@ export function createDispatcher(log: (err: unknown) => void = console.error) {
     await expireDueOffers();
     await Promise.all(
       Array.from({ length: LANES }, async () => {
-        while ((await dispatchOne()) !== 'empty');
+        while ((await dispatchOne(log)) !== 'empty');
       }),
     );
   }

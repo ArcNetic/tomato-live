@@ -6,6 +6,7 @@ import { acceptOffer, declineOffer, pendingOffers } from '../dispatch/offers.js'
 import { ZONE_KM, zoneSurge } from '../dispatch/surge.js';
 import { conflict, notFound } from '../errors.js';
 import { wakeDispatcher } from '../lib/events.js';
+import { pointSchema } from '../lib/geo.js';
 import { normalizePoint } from '../lib/normalize.js';
 import { enqueueDispatch, getOrder, toOrderJson } from '../orders/service.js';
 import { getLastPing, nearestRiders, recordPositions } from './location.js';
@@ -14,10 +15,7 @@ const secured = [{ bearerAuth: [] }];
 const riderParams = z.object({ id: z.uuid() });
 const offerParams = z.object({ id: z.uuid(), offerId: z.uuid() });
 
-// Redis GEO (Web Mercator) supports latitudes up to about 85 degrees.
-const locationBody = z
-  .object({ lat: z.number().min(-85).max(85), lng: z.number().min(-180).max(180) })
-  .meta({ example: { lat: 19.0761, lng: 72.8775 } });
+const locationBody = pointSchema.meta({ example: { lat: 19.0761, lng: 72.8775 } });
 
 export const riderRoutes: FastifyPluginAsyncZod = async (app) => {
   app.post(

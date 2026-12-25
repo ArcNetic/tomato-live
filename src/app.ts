@@ -33,6 +33,8 @@ const FASTIFY_CODES: Record<number, string> = {
   429: 'RATE_LIMITED',
 };
 
+const PG_BAD_VALUE = new Set(['22P02', '22003', '22021', '22P05']);
+
 export async function buildApp() {
   const app = Fastify({
     logger:
@@ -74,8 +76,8 @@ export async function buildApp() {
         }),
       );
     }
-    // Postgres: invalid uuid / value out of range typed by the client.
-    if ((err as { code?: string }).code === '22P02') {
+    // Postgres "data exceptions" are bad client values: malformed uuid, number too large, NUL character.
+    if (PG_BAD_VALUE.has((err as { code?: string }).code ?? '')) {
       return reply.code(400).send(errorBody('VALIDATION_ERROR', 'Malformed identifier or value'));
     }
     const status = err.statusCode && err.statusCode >= 400 && err.statusCode < 500 ? err.statusCode : 500;
