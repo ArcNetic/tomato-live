@@ -177,7 +177,7 @@ data: {"type":"location","order_id":"...","status":"PICKED_UP","payment_status":
 
 - **How it works:** pings and status changes are published to Redis channels, and each stream listens to its order and to its assigned rider. One Redis connection serves all streams, and it works across several API instances.
 - **Nothing is missed on connect:** the stream subscribes before it reads the snapshot.
-- **ETA:** straight-line distance × 1.3 at 20 km/h. Before pickup it covers rider → restaurant → customer plus one minute for handover; before a rider is assigned it adds the remaining cooking time and time to find a rider.
+- **ETA:** straight-line distance × 1.3 at 20 km/h. Before pickup it covers rider → restaurant → customer plus one minute to collect the food. Before a rider is assigned it adds the remaining cooking time and 7 minutes to find a rider. It always includes 30 s at the door.
 - `GET /api/orders/:id` returns the same `rider_location` and ETA for clients that poll.
 
 ## Environment variables

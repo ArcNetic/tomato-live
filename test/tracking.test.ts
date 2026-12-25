@@ -82,10 +82,10 @@ describe('ETA', () => {
     const riderNear = minutes({ status: 'READY', rider_id: 'r' }, { lat: 18.999, lng: 72.8 });
     const halfway = minutes({ status: 'PICKED_UP', rider_id: 'r' }, { lat: 19.015, lng: 72.8 });
     const arriving = minutes({ status: 'PICKED_UP', rider_id: 'r' }, { lat: 19.0299, lng: 72.8 });
-    expect([placed, cooking, waiting]).toEqual([32, 22, 17]);
+    expect([placed, cooking, waiting]).toEqual([36, 26, 21]);
     expect(riderFar).toBeGreaterThan(riderNear);
     expect(riderNear).toBeGreaterThan(halfway);
-    expect(halfway).toBe(7);
+    expect(halfway).toBe(8);
     expect(arriving).toBe(1);
     expect(computeEta({ ...base, status: 'DELIVERED' }, null, now)).toBeNull();
   });
@@ -136,7 +136,7 @@ describe('live tracking stream', () => {
       etas.push(e.eta_seconds!);
     }
     expect([...etas].sort((x, y) => y - x)).toEqual(etas);
-    expect(etas[3]).toBeLessThan(5);
+    expect(etas[3]).toBe(30); // at the door
 
     const got = (await app.inject({ method: 'GET', url: `/api/orders/${order.id}`, headers: auth(customer.token) })).json();
     expect(got).toMatchObject({ status: 'PICKED_UP', rider_location: order.drop });

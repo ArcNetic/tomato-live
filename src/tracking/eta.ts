@@ -5,8 +5,9 @@ const SPEED_KMH = 20; // average for a two-wheeler in city traffic
 const ROAD_FACTOR = 1.3; // roads are longer than the straight line
 const PREP_SEC = 15 * 60; // cooking time, counted from acceptance
 const MIN_PREP_LEFT_SEC = 2 * 60; // running late: never promise "now" while still cooking
-const FIND_RIDER_SEC = 3 * 60; // rider not assigned yet: time to find one and reach the restaurant
+const FIND_RIDER_SEC = 7 * 60; // no rider yet: find one, reach the restaurant, collect. Better too long than too short.
 const HANDOVER_SEC = 60; // collecting the food at the restaurant
+const DOORSTEP_SEC = 30; // handing it over; also keeps the ETA above zero until it's delivered
 
 export interface Eta {
   eta_seconds: number;
@@ -30,7 +31,7 @@ const driveSec = (km: number) => (km / SPEED_KMH) * 3600;
  *   READY, no rider        finding a rider + restaurant -> customer
  *   READY, rider assigned  rider -> restaurant + handover + restaurant -> customer
  *   PICKED_UP              rider -> customer
- * DELIVERED and CANCELLED have no ETA.
+ * Each one ends with a short doorstep handover. DELIVERED and CANCELLED have no ETA.
  */
 export function computeEta(o: EtaOrder, rider: Point | null, nowMs = Date.now()): Eta | null {
   if (o.status === 'DELIVERED' || o.status === 'CANCELLED') return null;
@@ -53,6 +54,7 @@ export function computeEta(o: EtaOrder, rider: Point | null, nowMs = Date.now())
       sec += Math.max(MIN_PREP_LEFT_SEC, PREP_SEC - cooked);
     }
   }
+  sec += DOORSTEP_SEC;
   return {
     eta_seconds: Math.round(sec),
     eta_minutes: Math.ceil(sec / 60),
