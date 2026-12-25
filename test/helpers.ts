@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { buildApp } from '../src/app.js';
+import type { Point } from '../src/lib/geo.js';
 import { signatureHeader } from '../src/payments/signature.js';
 
 export const SECRET = 'whsec_aiopen_r2_test';
@@ -74,3 +75,42 @@ export function setStatus(app: FastifyInstance, token: string, orderId: string, 
     payload: reason ? { status, reason } : { status },
   });
 }
+
+/** Each test gets its own part of the world, so riders of other tests are never in range. */
+export const somewhere = (): Point => ({ lat: Math.random() * 120 - 60, lng: Math.random() * 340 - 170 });
+
+export async function readyOrder(app: FastifyInstance, a: Actors, restaurant = 0) {
+  const scoped = { ...a, restaurants: [a.restaurants[restaurant]] };
+  const order = (await placeOrder(app, scoped)).json();
+  await sendWebhook(app, paymentEvent(order.id, order.total));
+  await setStatus(app, scoped.restaurants[0].token, order.id, 'ACCEPTED');
+  const res = await setStatus(app, scoped.restaurants[0].token, order.id, 'READY');
+  if (res.statusCode !== 200) throw new Error(`order not READY: ${res.body}`);
+  return order.id as string;
+}
+
+export type Rider = Actors['riders'][number];
+export const ping = (app: FastifyInstance, r: Rider, p: unknown, token = r.token) =>
+  app.inject({ method: 'POST', url: `/api/riders/${r.id}/location`, headers: auth(token), payload: p as object });
+export const offersOf = async (app: FastifyInstance, r: Rider) =>
+  (await app.inject({ method: 'GET', url: `/api/riders/${r.id}/offers`, headers: auth(r.token) })).json().offers as {
+    offer_id: string;
+    order_id: string;
+  }[];
+export const act = (app: FastifyInstance, r: Rider, offerId: string, action: 'accept' | 'decline') =>
+  app.inject({
+    method: 'POST',
+    url: `/api/riders/${r.id}/offers/${offerId}/${action}`,
+    headers: { ...auth(r.token), 'content-type': 'application/json' },
+  });
+
+export async function until<T>(fn: () => Promise<T | undefined | false>, ms = 8000): Promise<T> {
+  const end = Date.now() + ms;
+  for (;;) {
+    const v = await fn();
+    if (v) return v;
+    if (Date.now() > end) throw new Error('condition not met in time');
+    await new Promise((r) => setTimeout(r, 25));
+  }
+}
+export const firstOffer = (app: FastifyInstance, r: Rider) => until(async () => (await offersOf(app, r))[0]);
