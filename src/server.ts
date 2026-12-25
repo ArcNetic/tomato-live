@@ -4,6 +4,7 @@ import { migrate } from './db/migrate.js';
 import { pool } from './db/pool.js';
 import { redis } from './redis.js';
 import { seedAdmin } from './auth/routes.js';
+import { createDispatcher } from './dispatch/worker.js';
 
 async function main() {
   const applied = await migrate();
@@ -13,9 +14,13 @@ async function main() {
   const app = await buildApp();
   await app.listen({ port: config.PORT, host: '0.0.0.0' });
 
+  const dispatcher = createDispatcher((err) => app.log.error({ err }, 'dispatch cycle failed'));
+  dispatcher.start();
+
   const shutdown = async (signal: string) => {
     app.log.info(`${signal} received, shutting down`);
     await app.close();
+    await dispatcher.stop();
     await pool.end();
     redis.disconnect();
     process.exit(0);

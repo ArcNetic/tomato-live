@@ -16,6 +16,7 @@ import { authRoutes } from './auth/routes.js';
 import { orderRoutes } from './orders/routes.js';
 import { paymentRoutes } from './payments/routes.js';
 import { evalRoutes } from './eval/routes.js';
+import { riderRoutes } from './riders/routes.js';
 
 /** Maps Fastify's own error codes to our codes. */
 const FASTIFY_CODES: Record<number, string> = {
@@ -38,6 +39,15 @@ export async function buildApp() {
 
   app.setValidatorCompiler(validatorCompiler);
   app.setSerializerCompiler(serializerCompiler);
+
+  // Endpoints without a body (e.g. accept) are often called with a JSON content
+  // type and nothing in it. Treat that as an empty object, not as an error.
+  const parseJson = app.getDefaultJsonParser('error', 'error');
+  app.removeContentTypeParser('application/json');
+  app.addContentTypeParser('application/json', { parseAs: 'string' }, (req, body, done) => {
+    if (body.length === 0) return done(null, {});
+    parseJson(req, body as string, done);
+  });
 
   // ---- One error format for everything ------------------------------------
   app.setErrorHandler((err: FastifyError, req, reply) => {
@@ -107,6 +117,7 @@ export async function buildApp() {
 
   await app.register(authRoutes);
   await app.register(orderRoutes);
+  await app.register(riderRoutes);
   await app.register(paymentRoutes);
   if (config.EVAL_MODE) await app.register(evalRoutes);
 
