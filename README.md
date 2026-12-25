@@ -160,7 +160,7 @@ The rules are pure functions in `src/dispatch/strategy.ts`.
 | Extra ride compared with the longer order alone | ≤ 1.5 km | ≤ 3 km |
 | The rider is barely further away than the nearest one | ≤ 1 km | ≤ 2 km |
 
-The accepted order shows the other one in `batched_with_order_id`. A rider who let an offer expire is not picked again through batching. The ETA does not yet count the other order's stop.
+The accepted order shows the other one in `batched_with_order_id`. A rider who let an offer expire is not picked again through batching. The ETA counts the other order's stops (see [Live tracking](#live-tracking)).
 
 **Surge:** the zone is within 5 km of the restaurant. It is in surge when more than 2 orders are waiting and there are at least 1.5 of them per free rider slot. Dispatch then searches 12 km at once instead of widening step by step, and accepts longer batching detours. Orders carry a `surge_multiplier` from 1.0 to 2.0, and `GET /api/surge?lat=&lng=` shows the level at any point.
 
@@ -195,7 +195,7 @@ es.addEventListener('location', (e) => console.log(JSON.parse(e.data)));
 | `status` | the order status changes |
 | `assigned` | a rider accepts the order |
 | `location` | the assigned rider pings (every 5 s) |
-| `eta` | the ETA in minutes changed with no other event, for example while cooking |
+| `eta` | the ETA in minutes changed with no other event, for example while cooking, or when the rider takes or delivers another order |
 
 Every event carries the same complete JSON, so a client only ever needs the latest one:
 
@@ -211,6 +211,7 @@ data: {"type":"location","order_id":"...","status":"PICKED_UP","payment_status":
 - **How it works:** pings and status changes are published to Redis channels, and each stream listens to its order and to its assigned rider. One Redis connection serves all streams, and it works across several API instances.
 - **Nothing is missed on connect:** the stream subscribes before it reads the snapshot.
 - **ETA:** straight-line distance × 1.3 at 20 km/h. Before pickup it covers rider → restaurant → customer plus one minute to collect the food. Before a rider is assigned it adds the remaining cooking time and 7 minutes to find a rider. It always includes 30 s at the door.
+- **ETA with several orders:** the rider's other active orders count too, whether batched or not. The estimate assumes the rider always goes to the nearest next stop, and adds the ride and the time for each stop before this customer. When another order of the same rider changes, open streams are told through a Redis channel, so pings never cause a database read.
 - `GET /api/orders/:id` returns the same `rider_location` and ETA for clients that poll.
 
 ### AI support

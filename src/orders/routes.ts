@@ -7,7 +7,7 @@ import { notFound } from '../errors.js';
 import { pointSchema } from '../lib/geo.js';
 import { normalizePoint, num, pick } from '../lib/normalize.js';
 import { assertCanView, createOrder, getOrder, listOrders, toOrderJson, transitionOrder } from './service.js';
-import { riderLocation, trackingView } from '../tracking/view.js';
+import { riderState, trackingView } from '../tracking/view.js';
 import { ORDER_STATUSES } from './stateMachine.js';
 
 const itemSchema = z.object({
@@ -117,7 +117,7 @@ export const orderRoutes: FastifyPluginAsyncZod = async (app) => {
       const order = await getOrder(pool, req.params.id);
       if (!order) throw notFound('Order');
       await assertCanView(order, req.user);
-      const { rider_location, eta_seconds, eta_minutes, eta_at } = trackingView(order, await riderLocation(order));
+      const { rider_location, eta_seconds, eta_minutes, eta_at } = trackingView(order, await riderState(order));
       return { ...toOrderJson(order), rider_location, eta_seconds, eta_minutes, eta_at };
     },
   );

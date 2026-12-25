@@ -1,7 +1,8 @@
+import { pool } from '../db/pool.js';
 import type { Point } from '../lib/geo.js';
 import type { OrderRow } from '../orders/service.js';
 import { getLastPing } from '../riders/location.js';
-import { computeEta } from './eta.js';
+import { computeEta, type OtherOrder } from './eta.js';
 
 export interface RiderLocation extends Point {
   at: string;
@@ -18,9 +19,31 @@ export async function riderLocation(o: OrderRow): Promise<RiderLocation | null> 
   return ping && { lat: ping.lat, lng: ping.lng, at: ping.last_seen.toISOString() };
 }
 
+/** The rider's other active orders. Their stops can come before this order's customer. */
+export async function otherOrders(o: OrderRow): Promise<OtherOrder[]> {
+  if (!isRiderOnOrder(o)) return [];
+  const { rows } = await pool.query<OtherOrder>(
+    `SELECT id, status, pickup_lat, pickup_lng, drop_lat, drop_lng FROM orders
+     WHERE rider_id = $1 AND id <> $2 AND status IN ('READY', 'PICKED_UP')`,
+    [o.rider_id, o.id],
+  );
+  return rows;
+}
+
+/** Everything about the order's rider that the ETA depends on. */
+export interface RiderState {
+  location: RiderLocation | null;
+  others: OtherOrder[];
+}
+
+export async function riderState(o: OrderRow): Promise<RiderState> {
+  const [location, others] = await Promise.all([riderLocation(o), otherOrders(o)]);
+  return { location, others };
+}
+
 /** What a customer sees. Every tracking event carries this same full shape. */
-export function trackingView(o: OrderRow, location: RiderLocation | null) {
-  const eta = computeEta(o, location);
+export function trackingView(o: OrderRow, { location, others }: RiderState) {
+  const eta = computeEta(o, location, others);
   return {
     order_id: o.id,
     status: o.status,

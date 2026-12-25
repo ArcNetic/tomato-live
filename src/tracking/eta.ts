@@ -13,17 +13,53 @@ export interface Eta {
   eta_seconds: number;
   eta_minutes: number;
   eta_at: string;
-  /** Road distance the rider still has to cover; null until a rider is assigned. */
+  /** Road distance the rider still has to cover to this customer, other stops included; null until a rider is assigned. */
   distance_km: number | null;
 }
 
-type EtaOrder = Pick<
-  OrderRow,
-  'status' | 'rider_id' | 'accepted_at' | 'pickup_lat' | 'pickup_lng' | 'drop_lat' | 'drop_lng'
->;
+type Stops = Pick<OrderRow, 'id' | 'status' | 'pickup_lat' | 'pickup_lng' | 'drop_lat' | 'drop_lng'>;
+type EtaOrder = Stops & Pick<OrderRow, 'rider_id' | 'accepted_at'>;
+/** Another order the same rider is working on: READY (not collected yet) or PICKED_UP. */
+export type OtherOrder = Stops;
 
 const roadKm = (a: Point, b: Point) => haversineKm(a, b) * ROAD_FACTOR;
 const driveSec = (km: number) => (km / SPEED_KMH) * 3600;
+const pickupOf = (o: Stops): Point => ({ lat: o.pickup_lat, lng: o.pickup_lng });
+const dropOf = (o: Stops): Point => ({ lat: o.drop_lat, lng: o.drop_lng });
+
+/**
+ * The rider's way to this order's customer, including stops for their other
+ * orders. We can't know the route a rider will choose, so assume they always go
+ * to the nearest next stop: a restaurant they still have to collect from, or
+ * the customer of an order they have collected. With one order that is simply
+ * restaurant, then customer.
+ */
+function routeToCustomer(o: EtaOrder, from: Point, others: OtherOrder[]): { km: number; sec: number } {
+  // Sorted by id, so two equally near customers are not both told they're first.
+  const open = [o, ...others]
+    .sort((a, b) => (a.id < b.id ? -1 : 1))
+    .map((order) => ({ order, collected: order.status === 'PICKED_UP' }));
+  let at = from;
+  let km = 0;
+  let stopSec = 0;
+  for (;;) {
+    const stops = open.map((s) => {
+      const point = s.collected ? dropOf(s.order) : pickupOf(s.order);
+      return { s, point, km: roadKm(at, point) };
+    });
+    const next = stops.reduce((a, b) => (b.km < a.km ? b : a));
+    km += next.km;
+    at = next.point;
+    if (!next.s.collected) {
+      next.s.collected = true;
+      stopSec += HANDOVER_SEC;
+    } else {
+      stopSec += DOORSTEP_SEC;
+      if (next.s.order === o) return { km, sec: driveSec(km) + stopSec };
+      open.splice(open.indexOf(next.s), 1);
+    }
+  }
+}
 
 /**
  * Time until delivery, from where the order is right now:
@@ -31,30 +67,26 @@ const driveSec = (km: number) => (km / SPEED_KMH) * 3600;
  *   READY, no rider        finding a rider + restaurant -> customer
  *   READY, rider assigned  rider -> restaurant + handover + restaurant -> customer
  *   PICKED_UP              rider -> customer
+ * Once a rider is assigned, stops for their other orders on the way are included.
  * Each one ends with a short doorstep handover. DELIVERED and CANCELLED have no ETA.
  */
-export function computeEta(o: EtaOrder, rider: Point | null, nowMs = Date.now()): Eta | null {
+export function computeEta(o: EtaOrder, rider: Point | null, others: OtherOrder[] = [], nowMs = Date.now()): Eta | null {
   if (o.status === 'DELIVERED' || o.status === 'CANCELLED') return null;
-  const pickup = { lat: o.pickup_lat, lng: o.pickup_lng };
-  const drop = { lat: o.drop_lat, lng: o.drop_lng };
-  const lastLeg = roadKm(pickup, drop);
 
   let sec: number;
   let distance: number | null = null;
-  if (o.status === 'PICKED_UP') {
-    distance = rider ? roadKm(rider, drop) : lastLeg;
-    sec = driveSec(distance);
-  } else if (o.status === 'READY' && o.rider_id) {
-    distance = (rider ? roadKm(rider, pickup) : 0) + lastLeg;
-    sec = driveSec(distance) + HANDOVER_SEC;
+  if (o.status === 'PICKED_UP' || (o.status === 'READY' && o.rider_id)) {
+    // Position unknown: count from the restaurant.
+    const route = routeToCustomer(o, rider ?? pickupOf(o), others);
+    distance = route.km;
+    sec = route.sec;
   } else {
-    sec = FIND_RIDER_SEC + driveSec(lastLeg);
+    sec = FIND_RIDER_SEC + driveSec(roadKm(pickupOf(o), dropOf(o))) + DOORSTEP_SEC;
     if (o.status !== 'READY') {
       const cooked = o.accepted_at ? (nowMs - o.accepted_at.getTime()) / 1000 : 0;
       sec += Math.max(MIN_PREP_LEFT_SEC, PREP_SEC - cooked);
     }
   }
-  sec += DOORSTEP_SEC;
   return {
     eta_seconds: Math.round(sec),
     eta_minutes: Math.ceil(sec / 60),

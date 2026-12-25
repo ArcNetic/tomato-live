@@ -6,7 +6,8 @@ import { notFound } from '../errors.js';
 import { assertCanView, getOrder, type OrderRow } from '../orders/service.js';
 import { keys } from '../redis.js';
 import { closeSubscriber, subscribe } from './subscriber.js';
-import { isRiderOnOrder, riderLocation, trackingView, type RiderLocation } from './view.js';
+import type { OtherOrder } from './eta.js';
+import { isRiderOnOrder, otherOrders, riderLocation, trackingView, type RiderLocation } from './view.js';
 
 const HEARTBEAT_MS = 15_000;
 const MAX_BUFFERED_BYTES = 256 * 1024;
@@ -47,6 +48,7 @@ export const trackingRoutes: FastifyPluginAsyncZod = async (app) => {
 
       let order = found;
       let location: RiderLocation | null = null;
+      let others: OtherOrder[] = []; // the rider's other orders, whose stops delay this one
       let lastEtaMinutes: number | null = null;
       let started = false; // true once the snapshot is sent
       let closed = false;
@@ -57,13 +59,42 @@ export const trackingRoutes: FastifyPluginAsyncZod = async (app) => {
 
       const send = (type: string) => {
         if (closed) return;
-        const view = trackingView(order, location);
+        const view = trackingView(order, { location, others });
         lastEtaMinutes = view.eta_minutes;
         res.write(`id: ${Date.now()}\nevent: ${type}\ndata: ${JSON.stringify({ type, ...view })}\n\n`);
         if (res.writableLength > MAX_BUFFERED_BYTES) res.destroy(); // client stopped reading
       };
 
-      /** Follow the assigned rider's pings; stop when the order ends. */
+      const sendIfEtaChanged = () => {
+        const changed = trackingView(order, { location, others }).eta_minutes !== lastEtaMinutes;
+        if (changed) send('eta');
+        return changed;
+      };
+
+      // Changes are handled one at a time and in order, and the current state
+      // is always read from the database.
+      let queue: Promise<void> = Promise.resolve();
+      const enqueue = (task: () => Promise<void>) => {
+        queue = queue
+          .then(async () => {
+            if (!closed) await task();
+          })
+          .catch((err) => {
+            req.log.error({ err }, 'tracking stream failed');
+            close(); // the client reconnects and gets a fresh snapshot
+          });
+      };
+
+      /** The rider took, collected, delivered or lost another order. */
+      const onRiderOrders = (message: string) => {
+        if ((JSON.parse(message) as { order_id: string }).order_id === order.id) return; // has its own event
+        enqueue(async () => {
+          others = await otherOrders(order);
+          if (started) sendIfEtaChanged();
+        });
+      };
+
+      /** Follow the assigned rider's pings and other orders; stop when the order ends. */
       const followRider = async () => {
         const riderId = isRiderOnOrder(order) ? order.rider_id : null;
         if (riderId === watchedRider) return;
@@ -72,32 +103,34 @@ export const trackingRoutes: FastifyPluginAsyncZod = async (app) => {
         watchedRider = riderId;
         location = null;
         if (!riderId) return;
-        const stop = await subscribe(keys.riderChannel(riderId), (message) => {
-          location = JSON.parse(message) as RiderLocation;
-          if (started) send('location');
-        });
-        if (closed || watchedRider !== riderId) return stop();
-        stopRider = stop;
+        // stopRider is set first, so whatever was subscribed is released even if a later step fails.
+        const stops: (() => void)[] = [];
+        const stopAll = () => stops.forEach((stop) => stop());
+        stopRider = stopAll;
+        stops.push(
+          await subscribe(keys.riderChannel(riderId), (message) => {
+            location = JSON.parse(message) as RiderLocation;
+            if (started) send('location');
+          }),
+        );
+        stops.push(await subscribe(keys.riderOrdersChannel(riderId), onRiderOrders));
+        if (closed) return stopAll();
         location ??= await riderLocation(order);
       };
 
-      // Order events only say that something changed. The current state is
-      // always read from the database, one event at a time and in order.
-      let queue: Promise<void> = Promise.resolve();
+      const refresh = async () => {
+        order = (await getOrder(pool, order.id)) ?? order;
+        await followRider(); // subscribes first, so no change after this read is missed
+        others = await otherOrders(order);
+      };
+
       const onOrderEvent = (message: string) => {
         const { type } = JSON.parse(message) as { type: string };
-        queue = queue
-          .then(async () => {
-            if (closed) return;
-            order = (await getOrder(pool, order.id)) ?? order;
-            await followRider();
-            send(type);
-            if (isFinal(order)) close();
-          })
-          .catch((err) => {
-            req.log.error({ err }, 'tracking stream failed');
-            close(); // the client reconnects and gets a fresh snapshot
-          });
+        enqueue(async () => {
+          await refresh();
+          send(type);
+          if (isFinal(order)) close();
+        });
       };
 
       let stopOrder: (() => void) | undefined;
@@ -116,9 +149,12 @@ export const trackingRoutes: FastifyPluginAsyncZod = async (app) => {
       const early: string[] = [];
       stopOrder = await subscribe(keys.orderChannel(order.id), (m) => (started ? onOrderEvent(m) : early.push(m)));
       try {
-        order = (await getOrder(pool, order.id)) ?? order;
-        await followRider();
+        // Through the queue's order: a change arriving meanwhile is applied after this read.
+        const first = refresh();
+        queue = first.catch(() => {});
+        await first;
       } catch (err) {
+        closed = true;
         stopOrder();
         stopRider?.();
         throw err;
@@ -143,8 +179,7 @@ export const trackingRoutes: FastifyPluginAsyncZod = async (app) => {
       // Keeps proxies from closing an idle stream, and lets the ETA count down
       // while the food is cooking and no rider is moving.
       heartbeat = setInterval(() => {
-        if (trackingView(order, location).eta_minutes !== lastEtaMinutes) send('eta');
-        else res.write(': ping\n\n');
+        if (!sendIfEtaChanged()) res.write(': ping\n\n');
       }, HEARTBEAT_MS);
     },
   );

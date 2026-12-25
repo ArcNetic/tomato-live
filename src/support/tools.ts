@@ -2,7 +2,7 @@ import { pool } from '../db/pool.js';
 import { haversineKm, type Point } from '../lib/geo.js';
 import type { OrderRow } from '../orders/service.js';
 import { getLastPing } from '../riders/location.js';
-import { riderLocation, trackingView } from '../tracking/view.js';
+import { riderState, trackingView } from '../tracking/view.js';
 import { analyzeDelay } from './delay.js';
 
 const clock = new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', hour: 'numeric', minute: '2-digit', hour12: true });
@@ -56,7 +56,7 @@ export async function delayContext(o: OrderRow) {
 export function supportTools(o: OrderRow): Record<ToolName, () => Promise<Record<string, unknown>>> {
   return {
     async get_order() {
-      const v = trackingView(o, await riderLocation(o));
+      const v = trackingView(o, await riderState(o));
       return {
         status: o.status,
         status_meaning: statusMeaning(o),
@@ -71,8 +71,9 @@ export function supportTools(o: OrderRow): Record<ToolName, () => Promise<Record
     },
     async get_rider_location() {
       if (!o.rider_id) return { rider_assigned: false };
-      const location = await riderLocation(o);
-      const v = trackingView(o, location);
+      const rider = await riderState(o);
+      const { location } = rider;
+      const v = trackingView(o, rider);
       return {
         rider_assigned: true,
         heading_to: o.status === 'PICKED_UP' ? 'customer' : o.status === 'READY' ? 'restaurant, then customer' : null,
@@ -94,8 +95,8 @@ export function supportTools(o: OrderRow): Record<ToolName, () => Promise<Record
       };
     },
     async get_delay_analysis() {
-      const [ctx, location] = await Promise.all([delayContext(o), riderLocation(o)]);
-      const a = analyzeDelay(o, ctx, trackingView(o, location));
+      const [ctx, rider] = await Promise.all([delayContext(o), riderState(o)]);
+      const a = analyzeDelay(o, ctx, trackingView(o, rider));
       return { ...a, promised_at: time(a.promised_at) };
     },
   };

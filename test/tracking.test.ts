@@ -4,7 +4,7 @@ import type { FastifyInstance } from 'fastify';
 import { createDispatcher } from '../src/dispatch/worker.js';
 import { computeEta } from '../src/tracking/eta.js';
 import {
-  act, auth, createActors, firstOffer, makeApp, paymentEvent, ping, placeOrder, sendWebhook, setStatus, somewhere, until,
+  act, auth, createActors, firstOffer, makeApp, offersOf, paymentEvent, ping, placeOrder, sendWebhook, setStatus, somewhere, until,
 } from './helpers.js';
 
 let app: FastifyInstance;
@@ -68,11 +68,11 @@ async function track(url: string, headers: Record<string, string> = {}) {
 describe('ETA', () => {
   const now = Date.parse('2026-01-01T12:00:00Z');
   const base = {
-    status: 'PLACED' as const, rider_id: null, accepted_at: null,
+    id: 'm', status: 'PLACED' as const, rider_id: null, accepted_at: null,
     pickup_lat: 19, pickup_lng: 72.8, drop_lat: 19.03, drop_lng: 72.8, // 3.3 km apart
   };
   const minutes = (o: object, rider: { lat: number; lng: number } | null = null) =>
-    computeEta({ ...base, ...o }, rider, now)!.eta_minutes;
+    computeEta({ ...base, ...o }, rider, [], now)!.eta_minutes;
 
   it('is sensible at each stage and shrinks as the order progresses', () => {
     const placed = minutes({});
@@ -87,7 +87,53 @@ describe('ETA', () => {
     expect(riderNear).toBeGreaterThan(halfway);
     expect(halfway).toBe(8);
     expect(arriving).toBe(1);
-    expect(computeEta({ ...base, status: 'DELIVERED' }, null, now)).toBeNull();
+    expect(computeEta({ ...base, status: 'DELIVERED' }, null, [], now)).toBeNull();
+  });
+
+  describe('with another order on the same trip', () => {
+    const at = (lat: number) => ({ lat, lng: 72.8 });
+    const order = (id: string, status: 'READY' | 'PICKED_UP', pickup: number, drop: number) => ({
+      id, status, rider_id: 'r', accepted_at: null,
+      pickup_lat: pickup, pickup_lng: 72.8, drop_lat: drop, drop_lng: 72.8,
+    });
+    type O = ReturnType<typeof order>;
+    const eta = (o: O, rider: number | null, others: O[] = []) =>
+      computeEta(o, rider === null ? null : at(rider), others, now)!;
+
+    it('adds the stops before this customer, and none after', () => {
+      const near = order('a', 'PICKED_UP', 19, 19.01);
+      const far = order('b', 'PICKED_UP', 19, 19.03);
+      expect(eta(near, 19, [far])).toEqual(eta(near, 19));
+      // On the same line: no extra distance, only the 30 s at the first door.
+      expect(eta(far, 19, [near]).eta_seconds).toBe(eta(far, 19).eta_seconds + 30);
+      expect(eta(far, 19, [near]).distance_km).toBe(eta(far, 19).distance_km);
+    });
+
+    it('counts the ride back when the other customer is the opposite way', () => {
+      const back = order('a', 'PICKED_UP', 19, 18.99);
+      const far = order('b', 'PICKED_UP', 19, 19.03);
+      expect(eta(far, 19, [back]).distance_km).toBeCloseTo(eta(far, 19).distance_km! * (5 / 3), 1);
+    });
+
+    it('collects from a second restaurant on the way', () => {
+      const mine = order('a', 'READY', 19, 19.03);
+      const other = order('b', 'READY', 19.005, 19.04);
+      expect(eta(mine, 19, [other]).eta_seconds).toBe(eta(mine, 19).eta_seconds + 60);
+      // Rider position unknown: still an answer, counted from the restaurant.
+      expect(eta(mine, null, [other])).toEqual(eta(mine, 19, [other]));
+    });
+
+    it('delivers a collected order first when it is nearer than the restaurant', () => {
+      const mine = order('a', 'READY', 19.02, 19.03);
+      const other = order('b', 'PICKED_UP', 18.99, 19.01);
+      expect(eta(mine, 19, [other]).eta_seconds).toBe(eta(mine, 19).eta_seconds + 30);
+    });
+
+    it('tells only one of two neighbours that they are first', () => {
+      const a = order('a', 'PICKED_UP', 19, 19.03);
+      const b = order('b', 'PICKED_UP', 19, 19.03);
+      expect(eta(b, 19, [a]).eta_seconds - eta(a, 19, [b]).eta_seconds).toBe(30);
+    });
   });
 });
 
@@ -166,6 +212,52 @@ describe('live tracking stream', () => {
     const snap = await t.waitFor(() => true);
     expect(snap.rider_id).toBe(a.riders[0].id);
     expect(snap.rider_location).not.toBeNull();
+    t.stop();
+  });
+
+  it('updates the ETA when the rider takes, collects and delivers another order', async () => {
+    const a = await createActors(app, { riders: 1 }, somewhere());
+    const [rider] = a.riders;
+    const [customer] = a.customers;
+    const [restaurant] = a.restaurants;
+    /** An order whose customer is some km north of the restaurant, accepted by the rider. */
+    const take = async (kmNorth: number) => {
+      const res = await app.inject({
+        method: 'POST', url: '/api/orders',
+        headers: { ...auth(customer.token), 'idempotency-key': `k${kmNorth}` },
+        payload: { restaurant_id: restaurant.id, total: 100, drop: { lat: kitchen.lat + kmNorth / 111.32, lng: kitchen.lng } },
+      });
+      const id = res.json().id as string;
+      await sendWebhook(app, paymentEvent(id, 100));
+      await setStatus(app, restaurant.token, id, 'ACCEPTED');
+      await setStatus(app, restaurant.token, id, 'READY');
+      const offer = await until(async () => (await offersOf(app, rider)).find((o) => o.order_id === id));
+      expect((await act(app, rider, offer.offer_id, 'accept')).statusCode).toBe(200);
+      return id;
+    };
+    const kitchen = (await placeOrder(app, a)).json().pickup as { lat: number; lng: number };
+    await ping(app, rider, kitchen);
+
+    const mine = await take(3);
+    // Collected already, so the two orders are NOT batched. The stop counts all the same.
+    await setStatus(app, rider.token, mine, 'PICKED_UP');
+    const t = await track(`/api/orders/${mine}/track`, auth(customer.token));
+    const alone = (await t.waitFor((e) => e.type === 'snapshot')).eta_seconds!;
+
+    // No ping from here on: only the other order changes.
+    const other = await take(-1);
+    const later = await t.waitFor((e) => e.type === 'eta' && e.eta_seconds! > alone);
+    expect(later.eta_seconds! - alone).toBeGreaterThanOrEqual(60);
+    await setStatus(app, rider.token, other, 'PICKED_UP');
+    await t.waitFor((e) => e.eta_seconds! > alone + 400); // 1 km south and back again
+    const polled = await app.inject({ method: 'GET', url: `/api/orders/${mine}`, headers: auth(customer.token) });
+    expect(polled.json()).toMatchObject({ batched_with_order_id: null });
+    expect(polled.json().eta_seconds).toBeGreaterThan(alone + 400);
+
+    await setStatus(app, rider.token, other, 'DELIVERED');
+    await until(async () => t.events.at(-1)!.eta_seconds === alone);
+    expect(t.events.slice(1).every((e) => e.type === 'eta')).toBe(true);
+    expect(t.events.every((e) => e.status === 'PICKED_UP')).toBe(true);
     t.stop();
   });
 

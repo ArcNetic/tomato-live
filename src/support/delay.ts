@@ -42,7 +42,7 @@ export interface DelayContext {
 
 export function analyzeDelay(o: OrderRow, ctx: DelayContext, eta: { eta_seconds: number | null }, nowMs = Date.now()): DelayAnalysis {
   const created = o.created_at.getTime();
-  const quoted = computeEta({ ...o, status: 'PLACED', rider_id: null, accepted_at: null }, null, created)!;
+  const quoted = computeEta({ ...o, status: 'PLACED', rider_id: null, accepted_at: null }, null, [], created)!;
   const promised = created + quoted.eta_seconds * 1000;
 
   const result = (reason: DelayReason, lateSec = 0): DelayAnalysis => ({
@@ -60,7 +60,7 @@ export function analyzeDelay(o: OrderRow, ctx: DelayContext, eta: { eta_seconds:
   // How far each stage ran over its normal length. A stage still running is measured up to now.
   const over = (from: Date | null, to: Date | null, normalSec: number) =>
     from ? ((to?.getTime() ?? nowMs) - from.getTime()) / 1000 - normalSec : 0;
-  const lastLeg = computeEta({ ...o, status: 'PICKED_UP' }, null, nowMs)!.eta_seconds;
+  const lastLeg = computeEta({ ...o, status: 'PICKED_UP' }, null, [], nowMs)!.eta_seconds;
   const stages: { reason: DelayReason; sec: number; tolerance: number }[] = [
     { reason: o.payment_status === 'FAILED' ? 'PAYMENT_FAILED' : 'PAYMENT_PENDING', sec: over(o.created_at, o.paid_at, 120), tolerance: 0 },
     { reason: 'RESTAURANT_NOT_ACCEPTED', sec: over(o.paid_at, o.accepted_at, 180), tolerance: 120 },

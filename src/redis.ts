@@ -30,4 +30,5 @@ export const keys = {
   riderLastPing: 'riders:last_ping', // hash: rider_id -> {lat,lng,at}; kept after going offline
   orderChannel: (orderId: string) => `order:${orderId}`, // pub/sub: status changes
   riderChannel: (riderId: string) => `rider:${riderId}:location`, // pub/sub: live position
+  riderOrdersChannel: (riderId: string) => `rider:${riderId}:orders`, // pub/sub: one of the rider's orders changed
 };

@@ -6,7 +6,7 @@ import { notFound } from '../errors.js';
 import { LIMITS } from '../lib/rateLimit.js';
 import { isObj, pick } from '../lib/normalize.js';
 import { assertCanView, getOrder, type OrderRow } from '../orders/service.js';
-import { riderLocation, trackingView } from '../tracking/view.js';
+import { riderState, trackingView } from '../tracking/view.js';
 import { analyzeDelay, type DelayAnalysis } from './delay.js';
 import { answerQuestion } from './service.js';
 import { delayContext } from './tools.js';
@@ -15,8 +15,8 @@ const secured = [{ bearerAuth: [] }];
 const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
 
 async function delayOf(o: OrderRow): Promise<DelayAnalysis> {
-  const [ctx, location] = await Promise.all([delayContext(o), riderLocation(o)]);
-  return analyzeDelay(o, ctx, trackingView(o, location));
+  const [ctx, rider] = await Promise.all([delayContext(o), riderState(o)]);
+  return analyzeDelay(o, ctx, trackingView(o, rider));
 }
 
 export const supportRoutes: FastifyPluginAsyncZod = async (app) => {
