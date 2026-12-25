@@ -69,9 +69,11 @@ export async function acceptOffer(offerId: string, rider: AuthUser): Promise<Ord
     }
 
     const { rows } = await c.query<OrderRow>(
-      `UPDATE orders SET rider_id = $2, assigned_at = now()
-       WHERE id = $1 AND rider_id IS NULL AND status = 'READY' RETURNING *`,
-      [locked.id, rider.sub],
+      `UPDATE orders SET rider_id = $2, assigned_at = now(),
+              batched_with = f.batched_with, surge_multiplier = f.surge_multiplier
+       FROM offers f
+       WHERE orders.id = $1 AND f.id = $3 AND orders.rider_id IS NULL AND orders.status = 'READY' RETURNING orders.*`,
+      [locked.id, rider.sub, offerId],
     );
     // Can't happen while the invariants hold. If it does, roll everything back.
     if (!rows[0]) throw conflict('ORDER_NOT_AVAILABLE', 'This order can no longer be assigned');

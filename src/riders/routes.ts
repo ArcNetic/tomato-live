@@ -1,8 +1,9 @@
 import { z } from 'zod';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
-import { assertSelfOrAdmin, requireRole } from '../auth/auth.js';
+import { assertSelfOrAdmin, authenticate, requireRole } from '../auth/auth.js';
 import { pool, withTx } from '../db/pool.js';
 import { acceptOffer, declineOffer, pendingOffers } from '../dispatch/offers.js';
+import { ZONE_KM, zoneSurge } from '../dispatch/surge.js';
 import { conflict, notFound } from '../errors.js';
 import { wakeDispatcher } from '../lib/events.js';
 import { normalizePoint } from '../lib/normalize.js';
@@ -142,6 +143,20 @@ export const riderRoutes: FastifyPluginAsyncZod = async (app) => {
       await declineOffer(req.params.offerId, req.params.id);
       return { offer_id: req.params.offerId, status: 'DECLINED' };
     },
+  );
+
+  app.get(
+    '/api/surge',
+    {
+      onRequest: authenticate,
+      schema: {
+        tags: ['dispatch'],
+        summary: 'Surge level around a point: waiting orders against free rider slots within 5 km',
+        security: secured,
+        querystring: z.object({ lat: z.coerce.number().min(-85).max(85), lng: z.coerce.number().min(-180).max(180) }),
+      },
+    },
+    async (req) => zoneSurge(pool, req.query, await nearestRiders(req.query, ZONE_KM)),
   );
 
   app.post(

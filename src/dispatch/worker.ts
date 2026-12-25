@@ -1,16 +1,57 @@
+import type pg from 'pg';
 import { config } from '../config.js';
 import { pool, withTx } from '../db/pool.js';
 import { bus } from '../lib/events.js';
 import { insertEvent, type OrderRow } from '../orders/service.js';
-import { nearestRiders, onlineRiderCount } from '../riders/location.js';
+import { nearestRiders, onlineRiderCount, type NearbyRider } from '../riders/location.js';
 import { expireDueOffers } from './offers.js';
+import { preferBatching, type Candidate } from './strategy.js';
+import { ZONE_KM, zoneSurge } from './surge.js';
 
 /** Search radius grows while no rider is found: 5 km, then 8, then 12. */
-const RADII_KM = [5, 8, 12];
+const RADII_KM = [ZONE_KM, 8, 12];
 const LANES = 4; // orders dispatched in parallel by one worker
 const PING_WAKE_MS = 10_000;
 
 type Result = 'empty' | 'offered' | 'no_rider' | 'dropped';
+
+/**
+ * Of the riders nearby, those with a free slot who haven't declined this order.
+ * Riders it was never offered to come first, and within that the nearest first.
+ */
+async function freeRiders(c: pg.PoolClient, orderId: string, nearby: NearbyRider[]): Promise<Candidate[]> {
+  if (!nearby.length) return [];
+  const { rows } = await c.query<{ user_id: string; held_id: string | null } & Record<'plat' | 'plng' | 'dlat' | 'dlng', number>>(
+    `SELECT r.user_id, held.id AS held_id, held.pickup_lat AS plat, held.pickup_lng AS plng,
+            held.drop_lat AS dlat, held.drop_lng AS dlng
+     FROM unnest($1::uuid[]) WITH ORDINALITY AS n(id, rank)
+     JOIN riders r ON r.user_id = n.id
+     LEFT JOIN LATERAL (
+       SELECT count(*) AS times, bool_or(status = 'DECLINED') AS declined
+       FROM offers WHERE order_id = $2 AND rider_id = r.user_id
+     ) past ON true
+     LEFT JOIN LATERAL (  -- the rider's only order, offered or accepted, if not collected yet.
+                          -- Skipped if they already had their chance at this order.
+       SELECT o.id, o.pickup_lat, o.pickup_lng, o.drop_lat, o.drop_lng
+       FROM offers f JOIN orders o ON o.id = f.order_id
+       WHERE r.active_load = 1 AND past.times = 0 AND f.rider_id = r.user_id
+         AND f.status IN ('PENDING', 'ACCEPTED') AND o.status = 'READY'
+       LIMIT 1
+     ) held ON true
+     WHERE r.active_load < r.capacity AND past.declined IS NOT TRUE
+     ORDER BY past.times, n.rank
+     LIMIT 20`,
+    [nearby.map((r) => r.id), orderId],
+  );
+  const distance = new Map(nearby.map((r) => [r.id, r.distanceKm]));
+  return rows.map((r) => ({
+    riderId: r.user_id,
+    distanceKm: distance.get(r.user_id)!,
+    holding: r.held_id
+      ? { orderId: r.held_id, pickup: { lat: r.plat, lng: r.plng }, drop: { lat: r.dlat, lng: r.dlng } }
+      : undefined,
+  }));
+}
 
 /**
  * Take ONE order off the queue and offer it to the nearest free rider, all in
@@ -39,44 +80,32 @@ async function dispatchOne(): Promise<Result> {
       return 'dropped';
     }
 
-    const radius = RADII_KM[Math.min(order.attempts, RADII_KM.length - 1)];
-    const nearby = await nearestRiders({ lat: order.pickup_lat, lng: order.pickup_lng }, radius);
+    const pickup = { lat: order.pickup_lat, lng: order.pickup_lng };
+    const drop = { lat: order.drop_lat, lng: order.drop_lng };
+    const inZone = await nearestRiders(pickup, ZONE_KM);
+    const { surge, multiplier } = await zoneSurge(c, pickup, inZone);
 
-    if (nearby.length) {
-      // Riders with a free slot who haven't declined. Riders this order was
-      // never offered to come first, and within that the nearest first.
-      const { rows: free } = await c.query<{ user_id: string }>(
-        `SELECT r.user_id
-         FROM unnest($1::uuid[]) WITH ORDINALITY AS n(id, rank)
-         JOIN riders r ON r.user_id = n.id
-         LEFT JOIN LATERAL (
-           SELECT count(*) AS times, bool_or(status = 'DECLINED') AS declined
-           FROM offers WHERE order_id = $2 AND rider_id = r.user_id
-         ) past ON true
-         WHERE r.active_load < r.capacity AND past.declined IS NOT TRUE
-         ORDER BY past.times, n.rank
-         LIMIT 20`,
-        [nearby.map((r) => r.id), order.id],
+    // Normally the radius grows with each failed attempt. In a surge, search the widest one at once.
+    const radius = surge ? RADII_KM.at(-1)! : RADII_KM[Math.min(order.attempts, RADII_KM.length - 1)];
+    const nearby = radius === ZONE_KM ? inZone : await nearestRiders(pickup, radius);
+
+    for (const rider of preferBatching(await freeRiders(c, order.id, nearby), { pickup, drop }, surge)) {
+      // Reserve a slot. The list may be stale by now, so this conditional
+      // UPDATE decides: 0 rows means another lane took the last slot.
+      const reserved = await c.query(
+        'UPDATE riders SET active_load = active_load + 1 WHERE user_id = $1 AND active_load < capacity',
+        [rider.riderId],
       );
+      if (reserved.rowCount === 0) continue;
 
-      for (const { user_id: riderId } of free) {
-        // Reserve a slot. The list above may be stale by now, so this
-        // conditional UPDATE decides: 0 rows means another lane took the last slot.
-        const reserved = await c.query(
-          'UPDATE riders SET active_load = active_load + 1 WHERE user_id = $1 AND active_load < capacity',
-          [riderId],
-        );
-        if (reserved.rowCount === 0) continue;
-
-        // The unique index offers_one_live_per_order rejects a second live offer.
-        await c.query(
-          `INSERT INTO offers (order_id, rider_id, distance_km, expires_at)
-           VALUES ($1, $2, $3, clock_timestamp() + make_interval(secs => $4))`,
-          [order.id, riderId, nearby.find((r) => r.id === riderId)?.distanceKm, config.OFFER_TTL_SEC],
-        );
-        await c.query('DELETE FROM dispatch_jobs WHERE order_id = $1', [order.id]);
-        return 'offered';
-      }
+      // The unique index offers_one_live_per_order rejects a second live offer.
+      await c.query(
+        `INSERT INTO offers (order_id, rider_id, distance_km, batched_with, surge_multiplier, expires_at)
+         VALUES ($1, $2, $3, $4, $5, clock_timestamp() + make_interval(secs => $6))`,
+        [order.id, rider.riderId, rider.distanceKm, rider.batchedWith ?? null, multiplier, config.OFFER_TTL_SEC],
+      );
+      await c.query('DELETE FROM dispatch_jobs WHERE order_id = $1', [order.id]);
+      return 'offered';
     }
 
     // Nobody free: try again shortly, less often as time goes on.

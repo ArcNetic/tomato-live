@@ -21,6 +21,8 @@ export interface OrderRow {
   drop_lat: number;
   drop_lng: number;
   cancel_reason: string | null;
+  batched_with: string | null;
+  surge_multiplier: number;
   created_at: Date;
   paid_at: Date | null;
   accepted_at: Date | null;
@@ -45,6 +47,8 @@ export function toOrderJson(o: OrderRow) {
     pickup: { lat: o.pickup_lat, lng: o.pickup_lng },
     drop: { lat: o.drop_lat, lng: o.drop_lng },
     cancel_reason: o.cancel_reason,
+    batched_with_order_id: o.batched_with,
+    surge_multiplier: o.surge_multiplier,
     timestamps: {
       created_at: o.created_at,
       paid_at: o.paid_at,
