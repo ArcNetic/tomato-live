@@ -7,7 +7,7 @@ pg.types.setTypeParser(1700, (v) => (v === null ? null : parseFloat(v)));
 
 export const pool = new pg.Pool({
   connectionString: config.DATABASE_URL,
-  max: 10,
+  max: 20,
   idleTimeoutMillis: 30_000,
 });
 

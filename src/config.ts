@@ -21,6 +21,8 @@ const schema = z.object({
   WEBHOOK_SECRET: z.string().min(1).default('whsec_aiopen_r2_test'),
   WEBHOOK_TOLERANCE_SEC: z.coerce.number().int().positive().default(300),
   WEBHOOK_DUPLICATE_STATUS: z.coerce.number().int().default(409),
+  RIDER_OFFLINE_SEC: z.coerce.number().positive().default(60),
+  OFFER_TTL_SEC: z.coerce.number().positive().default(30),
   EVAL_MODE: bool,
   AUTO_ACCEPT_ON_PAYMENT: bool,
   ADMIN_EMAIL: z.string().optional(),

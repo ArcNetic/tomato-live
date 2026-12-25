@@ -206,6 +206,19 @@ export async function releaseRiderSlot(db: Db, riderId: string) {
   await db.query('UPDATE riders SET active_load = active_load - 1 WHERE user_id = $1 AND active_load > 0', [riderId]);
 }
 
+const DISPATCH_WINDOW = '10 minutes';
+
+/**
+ * Put an order on the dispatch queue, inside the caller's transaction.
+ * newWindow restarts the time the dispatcher may spend looking for a rider.
+ */
+export async function enqueueDispatch(db: Db, orderId: string, newWindow = false) {
+  if (newWindow) {
+    await db.query(`UPDATE orders SET dispatch_deadline = now() + $2::interval WHERE id = $1`, [orderId, DISPATCH_WINDOW]);
+  }
+  await db.query('INSERT INTO dispatch_jobs (order_id) VALUES ($1) ON CONFLICT DO NOTHING', [orderId]);
+}
+
 /**
  * Move an order to a new status.
  * SELECT ... FOR UPDATE locks the order row, so two concurrent transitions on
@@ -242,7 +255,7 @@ export async function applyTransition(
 
   if (to === 'READY') {
     // Hand the order to the dispatcher through the queue (never dispatch inside this request).
-    await c.query('INSERT INTO dispatch_jobs (order_id) VALUES ($1) ON CONFLICT DO NOTHING', [order.id]);
+    await enqueueDispatch(c, order.id, true);
   }
   if (to === 'CANCELLED') {
     await c.query('DELETE FROM dispatch_jobs WHERE order_id = $1', [order.id]);
@@ -264,5 +277,6 @@ export async function applyTransition(
 /** Side effects after COMMIT: notify trackers and wake the dispatcher. */
 export function afterTransition(order: OrderRow) {
   publishOrderEvent(order.id, 'status', { status: order.status, rider_id: order.rider_id });
-  if (order.status === 'READY') wakeDispatcher();
+  // READY adds work; DELIVERED and CANCELLED free a rider slot that waiting orders can use.
+  if (order.status === 'READY' || order.status === 'DELIVERED' || order.status === 'CANCELLED') wakeDispatcher();
 }

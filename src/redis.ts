@@ -25,7 +25,8 @@ redis.on('ready', () => {
 
 // Key names live in one place so they are easy to find and explain.
 export const keys = {
-  riderGeo: 'riders:geo', // GEO set: rider_id -> position
-  riderLastSeen: 'riders:last_seen', // sorted set: rider_id -> unix ms of last ping
+  riderGeo: 'riders:geo', // GEO set: online rider_id -> position (nearest-rider search)
+  riderLastSeen: 'riders:last_seen', // sorted set: online rider_id -> unix ms of last ping
+  riderLastPing: 'riders:last_ping', // hash: rider_id -> {lat,lng,at}; kept after going offline
   orderChannel: (orderId: string) => `order:${orderId}`, // pub/sub for tracking
 };

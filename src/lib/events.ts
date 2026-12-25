@@ -4,6 +4,7 @@ import { keys, redis } from '../redis.js';
 /**
  * In-process signals between modules of this single deployable.
  *  - 'dispatch:wake'  the dispatch worker should look at its queue now
+ *  - 'rider:ping'     a rider just reported a position (so riders are online)
  * Durable state always lives in Postgres; these events are only nudges, so a
  * lost event can never lose work (the worker also recovers on boot).
  */

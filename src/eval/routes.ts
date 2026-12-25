@@ -1,8 +1,8 @@
 import { z } from 'zod';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { withTx } from '../db/pool.js';
-import { pointSchema, randomPointNear, type Point } from '../lib/geo.js';
-import { keys, redis } from '../redis.js';
+import { pointSchema, randomPointNear } from '../lib/geo.js';
+import { recordPositions } from '../riders/location.js';
 
 const body = z.object({
   riders: z.number().int().min(0).max(1000).default(0),
@@ -10,6 +10,8 @@ const body = z.object({
   customers: z.number().int().min(0).max(5000).default(0),
   near: pointSchema,
   rider_capacity: z.number().int().min(1).max(10).default(2),
+}).meta({
+  example: { riders: 5, restaurants: 1, customers: 1, near: { lat: 19.076, lng: 72.8777 }, rider_capacity: 2 },
 });
 
 const SPREAD_KM = 2; // actors are scattered within this radius of `near`
@@ -61,7 +63,7 @@ export const evalRoutes: FastifyPluginAsyncZod = async (app) => {
       });
 
       const riders = created.filter((r) => r.role === 'rider');
-      if (riders.length) await seedRiderPositions(riders);
+      if (riders.length) await recordPositions(riders);
 
       const withToken = (r: { id: string; role: string }) => ({
         id: r.id,
@@ -75,14 +77,3 @@ export const evalRoutes: FastifyPluginAsyncZod = async (app) => {
     },
   );
 };
-
-async function seedRiderPositions(riders: (Point & { id: string })[]) {
-  const now = Date.now();
-  const pipe = redis.pipeline();
-  pipe.geoadd(keys.riderGeo, ...riders.flatMap((r) => [r.lng, r.lat, r.id]));
-  pipe.zadd(keys.riderLastSeen, ...riders.flatMap((r) => [now, r.id]));
-  // exec() resolves even when commands fail; each result is [error, value].
-  const results = (await pipe.exec()) ?? [];
-  const failed = results.find(([err]) => err);
-  if (failed) throw failed[0];
-}

@@ -5,6 +5,7 @@ import { authenticate, requireRole } from '../auth/auth.js';
 import { pool } from '../db/pool.js';
 import { notFound } from '../errors.js';
 import { pointSchema } from '../lib/geo.js';
+import { normalizePoint, num, pick } from '../lib/normalize.js';
 import { assertCanView, createOrder, getOrder, listOrders, toOrderJson, transitionOrder } from './service.js';
 import { ORDER_STATUSES } from './stateMachine.js';
 
@@ -19,10 +20,13 @@ const createOrderBody = z.object({
   items: z.array(itemSchema).max(50).optional().describe('Line items; if total is not given it is computed from them'),
   total: z.number().min(0).max(10_000_000).optional().describe('Order total; wins over the item sum if both are given'),
   drop: pointSchema.optional().describe("Delivery location; defaults to the customer's location"),
+}).meta({
+  example: {
+    restaurant_id: '3f0c1f5e-6c55-4b8e-9a53-0d6f2b8f7a11',
+    items: [{ name: 'Paneer roll', qty: 2, price: 120 }],
+    drop: { lat: 19.0822, lng: 72.8811 },
+  },
 });
-
-const pick = (o: Record<string, unknown>, ...names: string[]) => names.map((n) => o[n]).find((v) => v !== undefined);
-const num = (v: unknown) => (typeof v === 'string' && v.trim() !== '' && !isNaN(Number(v)) ? Number(v) : v);
 
 /**
  * The brief fixes the test hooks' payloads but not this body, so accept
@@ -33,11 +37,6 @@ const num = (v: unknown) => (typeof v === 'string' && v.trim() !== '' && !isNaN(
 export function normalizeOrderBody(body: unknown): unknown {
   if (!body || typeof body !== 'object' || Array.isArray(body)) return body;
   const b = body as Record<string, unknown>;
-  const point = (p: unknown) => {
-    if (!p || typeof p !== 'object') return p;
-    const q = p as Record<string, unknown>;
-    return { lat: num(pick(q, 'lat', 'latitude')), lng: num(pick(q, 'lng', 'lon', 'long', 'longitude')) };
-  };
   const rawItems = b.items;
   const items = Array.isArray(rawItems)
     ? rawItems.map((it) => {
@@ -55,7 +54,7 @@ export function normalizeOrderBody(body: unknown): unknown {
     restaurant_id: pick(b, 'restaurant_id', 'restaurantId', 'restaurant'),
     items: items && items.length ? items : undefined,
     total: num(pick(b, 'total', 'amount', 'total_amount', 'price')),
-    drop: drop === undefined ? undefined : point(drop),
+    drop: drop === undefined ? undefined : normalizePoint(drop),
   };
 }
 
@@ -138,7 +137,7 @@ export const orderRoutes: FastifyPluginAsyncZod = async (app) => {
         body: z.object({
           status: z.enum(ORDER_STATUSES),
           reason: z.string().trim().max(500).optional(),
-        }),
+        }).meta({ example: { status: 'ACCEPTED' } }),
       },
       // Accept "ready", "Picked Up", "picked-up", and the "state" alias.
       preValidation: async (req) => {
