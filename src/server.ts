@@ -3,13 +3,14 @@ import { config } from './config.js';
 import { migrate } from './db/migrate.js';
 import { pool } from './db/pool.js';
 import { redis } from './redis.js';
-import { seedAdmin } from './auth/routes.js';
+import { seedAdmin, seedDemoAccounts } from './auth/routes.js';
 import { createDispatcher } from './dispatch/worker.js';
 
 async function main() {
   const applied = await migrate();
   if (applied.length) console.log(`migrations applied: ${applied.join(', ')}`);
   await seedAdmin(config.ADMIN_EMAIL, config.ADMIN_PASSWORD);
+  if (config.EVAL_MODE) await seedDemoAccounts();
 
   const app = await buildApp();
   await app.listen({ port: config.PORT, host: '0.0.0.0' });

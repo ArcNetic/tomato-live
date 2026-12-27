@@ -91,3 +91,29 @@ export async function seedAdmin(email?: string, password?: string) {
     [email.toLowerCase(), hash],
   );
 }
+
+/** Public test logins, documented in the README. There is deliberately no admin among them. */
+export const DEMO_PASSWORD = 'tomato-demo-2026';
+export const DEMO_ACCOUNTS = [
+  { role: 'customer', name: 'Demo Customer', email: 'customer@tomato.demo', lat: 19.0896, lng: 72.8656 },
+  { role: 'restaurant', name: 'Demo Restaurant', email: 'restaurant@tomato.demo', lat: 19.076, lng: 72.8777 },
+  { role: 'rider', name: 'Demo Rider', email: 'rider@tomato.demo', lat: null, lng: null },
+] as const;
+
+/** Create the demo accounts that don't exist yet (EVAL_MODE only). */
+export async function seedDemoAccounts() {
+  const emails = DEMO_ACCOUNTS.map((a) => a.email);
+  const { rowCount } = await pool.query('SELECT 1 FROM users WHERE email = ANY($1)', [emails]);
+  if (rowCount === emails.length) return;
+  const hash = await bcrypt.hash(DEMO_PASSWORD, 10);
+  await withTx(async (c) => {
+    for (const a of DEMO_ACCOUNTS) {
+      const { rows } = await c.query<{ id: string }>(
+        `INSERT INTO users (role, name, email, password_hash, lat, lng) VALUES ($1, $2, $3, $4, $5, $6)
+         ON CONFLICT (email) DO NOTHING RETURNING id`,
+        [a.role, a.name, a.email, hash, a.lat, a.lng],
+      );
+      if (rows[0] && a.role === 'rider') await c.query('INSERT INTO riders (user_id) VALUES ($1)', [rows[0].id]);
+    }
+  });
+}

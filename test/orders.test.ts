@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { DEMO_ACCOUNTS, DEMO_PASSWORD, seedDemoAccounts } from '../src/auth/routes.js';
 import type { FastifyInstance } from 'fastify';
 import { auth, createActors, makeApp, NEAR, paymentEvent, placeOrder, sendWebhook, setStatus } from './helpers.js';
 
@@ -114,6 +115,16 @@ describe('auth and error format', () => {
     const res = await setStatus(app, a.customers[0].token, order.id, 'canceled');
     expect(res.statusCode).toBe(200);
     expect(res.json().status).toBe('CANCELLED');
+  });
+
+  it('demo accounts from the README can log in, and seeding twice is harmless', async () => {
+    await Promise.all([seedDemoAccounts(), seedDemoAccounts()]);
+    await seedDemoAccounts();
+    for (const { email, role } of DEMO_ACCOUNTS) {
+      const res = await app.inject({ method: 'POST', url: '/api/auth/login', payload: { email, password: DEMO_PASSWORD } });
+      expect(res.statusCode).toBe(200);
+      expect(res.json().user.role).toBe(role);
+    }
   });
 
   it('register + login work', async () => {
