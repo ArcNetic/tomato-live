@@ -22,7 +22,8 @@ export function randomPointNear(center: Point, maxKm: number): Point {
   const theta = Math.random() * 2 * Math.PI;
   const dLat = (r * Math.cos(theta)) / 111.32;
   const dLng = (r * Math.sin(theta)) / (111.32 * Math.cos(toRad(center.lat)));
-  return { lat: center.lat + dLat, lng: center.lng + dLng };
+  const lng = center.lng + dLng;
+  return { lat: center.lat + dLat, lng: Math.abs(lng) > 180 ? lng - Math.sign(lng) * 360 : lng }; // wraps at the date line
 }
 
 /** Request-body schema for a coordinate. Redis GEO (Web Mercator) supports latitudes up to about 85 degrees. */

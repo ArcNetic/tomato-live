@@ -60,7 +60,7 @@ async function freeRiders(c: pg.PoolClient, orderId: string, nearby: NearbyRider
  * one transaction. If the process dies midway everything rolls back and the
  * job is still queued.
  *
- * FOR UPDATE SKIP LOCKED: each job is claimed by one lane only; other lanes
+ * FOR NO KEY UPDATE ... SKIP LOCKED: each job is claimed by one lane only; other lanes
  * and other processes skip it instead of waiting.
  */
 async function dispatchOne(log: (err: unknown) => void): Promise<Result> {
@@ -87,7 +87,7 @@ async function dispatchNext(c: pg.PoolClient, onClaim: (orderId: string) => void
      WHERE j.run_at <= now()
      ORDER BY j.run_at
      LIMIT 1
-     FOR UPDATE OF j, o SKIP LOCKED`,
+     FOR NO KEY UPDATE OF j, o SKIP LOCKED`,
   );
   const order = rows[0];
   if (!order) return 'empty';

@@ -225,13 +225,13 @@ export async function enqueueDispatch(db: Db, orderId: string, newWindow = false
 
 /**
  * Move an order to a new status.
- * SELECT ... FOR UPDATE locks the order row, so two concurrent transitions on
+ * SELECT ... FOR NO KEY UPDATE locks the order row, so two concurrent transitions on
  * the same order run one after the other: the second sees the new status and
  * is rejected if it is no longer legal.
  */
 export async function transitionOrder(orderId: string, to: OrderStatus, actor: AuthUser, reason?: string) {
   const updated = await withTx(async (c) => {
-    const { rows } = await c.query<OrderRow>('SELECT * FROM orders WHERE id = $1 FOR UPDATE', [orderId]);
+    const { rows } = await c.query<OrderRow>('SELECT * FROM orders WHERE id = $1 FOR NO KEY UPDATE', [orderId]);
     const order = rows[0];
     if (!order) throw notFound('Order');
     assertTransition(order, to, actor);

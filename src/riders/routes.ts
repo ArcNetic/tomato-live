@@ -170,7 +170,7 @@ export const riderRoutes: FastifyPluginAsyncZod = async (app) => {
     },
     async (req) => {
       await withTx(async (c) => {
-        await c.query('SELECT 1 FROM orders WHERE id = $1 FOR UPDATE', [req.params.id]);
+        await c.query('SELECT 1 FROM orders WHERE id = $1 FOR NO KEY UPDATE', [req.params.id]);
         const order = await getOrder(c, req.params.id);
         if (!order) throw notFound('Order');
         const live = await c.query(`SELECT 1 FROM offers WHERE order_id = $1 AND status = 'PENDING'`, [order.id]);

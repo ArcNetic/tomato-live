@@ -54,7 +54,7 @@ sequenceDiagram
   A->>DB: update order + insert dispatch_job (one transaction)
   A-->>S: 200
   A-)W: wake up
-  W->>DB: claim job (FOR UPDATE SKIP LOCKED)
+  W->>DB: claim job (FOR NO KEY UPDATE SKIP LOCKED)
   W->>X: online riders nearby, nearest first
   W->>DB: reserve rider slot + create 30 s offer + delete job (same transaction)
   R->>A: GET offers, then accept
@@ -150,7 +150,7 @@ Redis keys:
 - **Claiming:** `SKIP LOCKED` gives each job to one worker. Others move on instead of waiting.
 - **Reserving:** the rider's slot is taken when the offer is made, with `UPDATE ... WHERE active_load < capacity`. Accepting therefore can't overload a rider.
 - **Accept against expiry:** both lock the order row first and both need `status = 'PENDING'`, so exactly one succeeds. A late accept gets `409 OFFER_EXPIRED`.
-- **No deadlocks between them:** accept, expiry, decline, cancel and dispatch all lock the order before the rider.
+- **No deadlocks between them:** accept, expiry, decline, cancel and dispatch all lock the order before the rider. The order lock is `FOR NO KEY UPDATE`, so an offer that only refers to the order (`batched_with`) doesn't wait for it.
 - **A failing order** is moved back 5 s in the queue and can't block the others.
 
 ## Trade-offs
@@ -171,7 +171,7 @@ Redis keys:
 | Failure | What happens |
 |---|---|
 | Process stops in the middle of dispatch | the transaction rolls back, the job is still queued and is picked up on restart |
-| Redis is down | orders, payments and accepting offers don't depend on it. Pings, new offers and live updates fail until it returns; queued orders are retried |
+| Redis is down | orders, payments and accepting offers don't depend on it. Pings, new offers and live updates wait or fail until it returns; queued orders are retried |
 | PostgreSQL closes a connection | the pool replaces it, and a request that was using it fails |
 | Gemini is down or rate-limited | the second model is tried, then a template answer is built from the same data |
 

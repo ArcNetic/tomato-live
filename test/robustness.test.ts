@@ -45,6 +45,52 @@ describe('failures stay contained', () => {
     await pool.query('DELETE FROM dispatch_jobs WHERE order_id = $1', [broken]);
   });
 
+  it('declining an order while another is being batched with it does not deadlock', async () => {
+    const at = somewhere();
+    const a = await createActors(app, { riders: 1 }, at);
+    const [rider] = a.riders;
+    await pool.query('UPDATE users SET lat = $2, lng = $3 WHERE id = ANY($1)', [[a.restaurants[0].id, a.customers[0].id], at.lat, at.lng]);
+    await readyOrder(app, a);
+    const first = await firstOffer(app, rider);
+
+    // Hold the rider's row, so dispatch and decline queue up behind it in the worst order.
+    const blocker = await pool.connect();
+    await blocker.query('BEGIN');
+    await blocker.query('SELECT 1 FROM riders WHERE user_id = $1 FOR UPDATE', [rider.id]);
+    const waiting = (n: number) => until(async () => {
+      const { rows } = await pool.query(
+        `SELECT count(*)::int AS n FROM pg_stat_activity
+         WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE 'UPDATE riders SET active_load%'`,
+      );
+      return rows[0].n >= n;
+    });
+    const second = await readyOrder(app, a);
+    await waiting(1); // dispatch of the second order wants to reserve the rider
+    const declined = act(app, rider, first.offer_id, 'decline');
+    await waiting(2); // the decline has locked the first order and wants to free the rider
+    await blocker.query('COMMIT');
+    blocker.release();
+
+    expect((await declined).statusCode).toBe(200);
+    const { rows } = await pool.query(
+      `SELECT f.batched_with, j.last_error FROM orders o LEFT JOIN offers f ON f.order_id = o.id
+       LEFT JOIN dispatch_jobs j ON j.order_id = o.id WHERE o.id = $1`,
+      [second],
+    );
+    expect(rows).toEqual([{ batched_with: first.order_id, last_error: null }]);
+  });
+
+  it('answers malformed URLs in the standard error format', async () => {
+    const res = await app.inject({ method: 'GET', url: '/api/orders/%zz' });
+    expect(res.statusCode).toBe(400);
+    expect(res.json().error.code).toBe('BAD_REQUEST');
+  });
+
+  it('creates actors next to the date line', async () => {
+    const res = await app.inject({ method: 'POST', url: '/api/eval/actors', payload: { riders: 20, near: { lat: 10, lng: 180 } } });
+    expect(res.statusCode).toBe(200);
+  });
+
   it('rejects positions the rider search does not support', async () => {
     const res = await app.inject({ method: 'POST', url: '/api/eval/actors', payload: { riders: 1, near: { lat: 89, lng: 0 } } });
     expect(res.statusCode).toBe(400);

@@ -40,7 +40,7 @@ type Outcome =
  */
 async function processEvent(evt: PaymentEvent): Promise<Outcome> {
   return withTx(async (c) => {
-    const { rows } = await c.query<OrderRow>('SELECT * FROM orders WHERE id = $1 FOR UPDATE', [evt.data.order_id]);
+    const { rows } = await c.query<OrderRow>('SELECT * FROM orders WHERE id = $1 FOR NO KEY UPDATE', [evt.data.order_id]);
     let order = rows[0];
     if (!order) throw notFound('Order');
 

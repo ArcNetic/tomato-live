@@ -9,10 +9,13 @@ import { enqueueDispatch, insertEvent, releaseRiderSlot, type OrderRow } from '.
  * Lock order: every transaction here locks the ORDER row first, then touches
  * its offer and rider. Order transitions do the same, so they can't deadlock,
  * and accept / expire / cancel on one order run strictly one after another.
+ * NO KEY: a new offer that refers to this order through batched_with doesn't
+ * have to wait for this lock. With plain FOR UPDATE it would, while holding the
+ * rider's row, and that can deadlock.
  */
 async function lockOrderOfOffer(c: pg.PoolClient, offerId: string): Promise<OrderRow | undefined> {
   const { rows } = await c.query<OrderRow>(
-    'SELECT * FROM orders WHERE id = (SELECT order_id FROM offers WHERE id = $1) FOR UPDATE',
+    'SELECT * FROM orders WHERE id = (SELECT order_id FROM offers WHERE id = $1) FOR NO KEY UPDATE',
     [offerId],
   );
   return rows[0];

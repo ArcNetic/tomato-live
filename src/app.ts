@@ -1,4 +1,4 @@
-import Fastify, { type FastifyError } from 'fastify';
+import Fastify, { type FastifyError, type FastifyReply } from 'fastify';
 import swagger from '@fastify/swagger';
 import swaggerUi from '@fastify/swagger-ui';
 import {
@@ -49,6 +49,10 @@ export async function buildApp() {
           },
     trustProxy: true,
     bodyLimit: 256 * 1024,
+    // Errors before routing, such as a malformed URL.
+    frameworkErrors: (err, _req, reply) => {
+      (reply as FastifyReply).code(400).send(errorBody('BAD_REQUEST', err.message));
+    },
   });
 
   app.setValidatorCompiler(validatorCompiler);

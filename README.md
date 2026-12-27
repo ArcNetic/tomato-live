@@ -121,7 +121,7 @@ PLACED ──▶ ACCEPTED ──▶ READY ──▶ PICKED_UP ──▶ DELIVERE
 | PLACED / ACCEPTED → CANCELLED | customer, restaurant, admin |
 | READY → CANCELLED | restaurant, admin |
 
-Illegal transitions return `409 INVALID_TRANSITION`. Each transition locks the order row (`SELECT … FOR UPDATE`), so concurrent requests are serialised and only legal ones win.
+Illegal transitions return `409 INVALID_TRANSITION`. Each transition locks the order row (`SELECT … FOR NO KEY UPDATE`), so concurrent requests are serialised and only legal ones win.
 
 ### Idempotent order creation
 `UNIQUE (customer_id, idempotency_key)`, plus `INSERT … ON CONFLICT DO NOTHING`:
@@ -158,7 +158,7 @@ POST /api/orders/<id>/status                {"status":"PICKED_UP"}, then {"statu
 
 ### Dispatch
 1. READY writes a row to `dispatch_jobs` in the same transaction as the status change, and nudges the worker. The HTTP request never dispatches.
-2. The worker claims the job with `FOR UPDATE SKIP LOCKED`, finds online riders within 5 km (then 8, then 12), and picks the nearest one with a free slot (see [Batching and surge](#batching-and-surge) for the exceptions).
+2. The worker claims the job with `FOR NO KEY UPDATE SKIP LOCKED`, finds online riders within 5 km (then 8, then 12), and picks the nearest one with a free slot (see [Batching and surge](#batching-and-surge) for the exceptions).
 3. In one transaction it reserves the rider's slot, creates a 30 s offer and removes the job.
 4. No accept in 30 s: the offer expires, the slot is released and the order goes to the next rider. After 10 minutes without a rider the order is left for ops (`redispatch`).
 
