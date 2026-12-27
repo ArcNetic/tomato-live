@@ -6,21 +6,45 @@ Backend for a food-delivery platform. It takes orders, takes payment through a s
 
 - **Live API:** https://tomato-live-sg.onrender.com
 - **OpenAPI docs:** https://tomato-live-sg.onrender.com/docs
-- **Stack:** Node 22, TypeScript, Fastify, zod, PostgreSQL (Neon), Redis (Upstash), Google Gemini (AI support)
+- **Stack:** Node 24, TypeScript, Fastify, zod, PostgreSQL (Neon), Redis (Upstash), Google Gemini (AI support)
+- **Design:** [ARCHITECTURE.md](ARCHITECTURE.md) has the diagrams, data model and trade-offs
 
-> Status: all mandatory requirements (M1 to M7) are live, plus race tests (G1), the simulator (G2) and all three bonus features: batching, surge-aware assignment and rate limiting.
+## Feature status
 
-## Architecture
+| Requirement | Status | Where |
+|---|---|---|
+| M1 Auth, roles, validation, one error format | Done, live | `src/auth`, `src/errors.ts` |
+| M2 State machine, idempotent order creation | Done, live | `src/orders` |
+| M3 Rider locations, offline after 60 s | Done, live | `src/riders/location.ts` |
+| M4 Race-safe dispatch with 30 s offers | Done, live | `src/dispatch` |
+| M5 Live tracking (SSE) with ETA | Done, live | `src/tracking` |
+| M6 Signed payment webhook | Done, live | `src/payments` |
+| M7 AI support, delay reasons for ops | Done, live | `src/support` |
+| G1 Integration tests for dispatch races | Done | `test/dispatch.test.ts` |
+| G2 Simulator | Done | `scripts/simulate.ts` |
+| Bonus: batching, surge-aware assignment, rate limiting | Done, live | `src/dispatch/strategy.ts`, `src/lib/rateLimit.ts` |
 
+Known limits: the ETA uses straight-line distance and an average speed, not real roads or traffic. A payment that arrives for a cancelled order is recorded, but there is no refund flow.
+
+## Test logins
+
+These work on the live API and locally. The password is `tomato-demo-2026` for all of them.
+
+| Role | Email |
+|---|---|
+| Customer | `customer@tomato.demo` |
+| Restaurant | `restaurant@tomato.demo` |
+| Rider | `rider@tomato.demo` |
+
+```bash
+curl -X POST https://tomato-live-sg.onrender.com/api/auth/login \
+  -H "Content-Type: application/json" \
+  -d '{"email":"customer@tomato.demo","password":"tomato-demo-2026"}'
 ```
-            ┌───────────────────────── one deployable ─────────────────────────┐
- HTTP ────▶ │ Order API ──(READY)──▶ dispatch_jobs (Postgres queue)            │
-            │                              │ SKIP LOCKED                       │
- Rider ───▶ │ Location ingest ──▶ Redis GEO ◀── Dispatch worker (async)        │
- pings 5s   │                              │                                   │
- Customer ◀─│ Realtime gateway (SSE) ◀── Redis pub/sub ◀── status/location     │
-            └──────────────────────────────────────────────────────────────────┘
-```
+
+`POST /api/eval/actors` creates as many fresh riders, restaurants and customers as you need, with tokens. There is no public admin login, because an admin can change every order. Locally the admin is `ADMIN_EMAIL` / `ADMIN_PASSWORD` from `.env`.
+
+## Code layout
 
 | Module | Folder |
 |---|---|
@@ -39,7 +63,7 @@ Backend for a food-delivery platform. It takes orders, takes payment through a s
 ## Run locally
 
 ```bash
-npm install
+npm install          # Node 22 or newer, and Docker
 cp .env.example .env
 npm run db:up        # Postgres :54329 + Redis :63799 in Docker
 npm run dev          # http://localhost:3000, docs at /docs (migrations run on boot)
