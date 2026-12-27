@@ -266,3 +266,18 @@ Without `order_id`, an id inside the question is used, or else the customer's la
 
 ## Environment variables
 See [.env.example](.env.example).
+
+## AI usage log
+
+**Tool:** Claude Code, used throughout the project.
+
+| Area | How AI was used |
+|---|---|
+| Planning | Summarised the brief and drafted the build plan |
+| Code, tests and docs | Written by the AI, working step by step from my instructions |
+| Debugging and review | Found and fixed deploy, latency, ETA and dispatch problems |
+| Live checks | Wrote and ran the scripts and load simulations |
+
+**My part:** I chose the stack and hosting, decided that the restaurant accepts only after payment, set up the accounts, secrets and uptime monitor, and directed and approved each stage.
+
+The product itself uses Google Gemini for `/api/support/ask`.
